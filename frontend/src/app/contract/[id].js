@@ -10,18 +10,21 @@ import { color, s } from "../../constants/styles";
 
 export default function ContractScreen() {
   const params = useLocalSearchParams();
-  const id = params.id;
+  const id = Array.isArray(params.id) ? params.id[0] : params.id;
 
   const [contract, setContract] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(function () {
+    if (!id) return;
     async function load() {
       try {
-        setContract(await api("/api/contracts/" + id));
+        const data = await api("/api/contracts/" + id);
+        if (!data || !data.id) throw new Error("계약서 정보를 불러올 수 없습니다.");
+        setContract(data);
         setError("");
       } catch (e) {
-        setError(e.message);
+        setError(e.message || "불러오기 실패");
       }
     }
     load();
@@ -47,7 +50,15 @@ export default function ContractScreen() {
 
   // 원본 열기
   function openOriginal() {
-    Linking.openURL(fileUrl("/api/contracts/" + id + "/file"));
+    try {
+      const url = fileUrl("/api/contracts/" + id + "/file");
+      if (!url) return;
+      Linking.openURL(url).catch(function () {
+        Alert.alert("열기 실패", "원본 파일을 열 수 없습니다.");
+      });
+    } catch (e) {
+      Alert.alert("열기 실패", e.message);
+    }
   }
 
   // 삭제 버튼
@@ -69,7 +80,7 @@ export default function ContractScreen() {
 
         {contract ? (
           <View>
-            <Text style={{ fontSize: 12, color: color.gray }}>계약서 · {contract.page_count}쪽</Text>
+            <Text style={{ fontSize: 12, color: color.gray }}>계약서 · {contract.page_count || 0}쪽</Text>
 
             <TouchableOpacity style={[s.box, s.row, { justifyContent: "center", paddingVertical: 10, marginTop: 12 }]} onPress={openOriginal}>
               <Ionicons name="open-outline" size={16} color={color.text} style={{ marginRight: 6 }} />
@@ -78,7 +89,7 @@ export default function ContractScreen() {
 
             {/* 미리보기 */}
             <Text style={[s.sectionTitle, { marginTop: 24, marginBottom: 10 }]}>미리보기</Text>
-            <DocPages id={contract.id} count={contract.page_count} />
+            {Number(contract.page_count) > 0 ? <DocPages id={contract.id} count={Number(contract.page_count)} /> : null}
           </View>
         ) : null}
       </ScrollView>

@@ -8,10 +8,16 @@ const { json } = require('stream/consumers');
 const app = express();
 const http = require("http");
 const zlib = require('zlib');
+const path = require('path');
 require('dotenv').config();
 
 
 app.use(cors());
+
+app.use(
+  '/uploads',
+  express.static(path.join(__dirname, '../life_server/uploads'))
+);
 
 const NODE_PREFIXES = ['/api/auth', '/api/posts', '/api/listings', '/api/reviews', '/api/comments', '/api/image-proxy'];
 app.use((req, res, next) => {
@@ -24,7 +30,7 @@ app.use((req, res, next) => {
             port: 3000,
             path: req.originalUrl,
             method: req.method,
-            headers: req.headers,
+            headers: { ...req.headers, host: '127.0.0.1:3000' }
         },
         (proxyRes) => {
             res.writeHead(proxyRes.statusCode, proxyRes.headers);
@@ -33,7 +39,9 @@ app.use((req, res, next) => {
     );
     proxyReq.on('error', (err) => {
         console.error('Python 서버 연결 에러:', err.message);
-        res.status(502).json({ error: '생활·계약서 서버(3000)가 실행 중인지 확인하세요.' });
+        if (!res.headersSent) {
+            res.status(502).json({ error: '생활·계약서 서버(3000)가 실행 중인지 확인하세요.' });
+        }
     });
     req.pipe(proxyReq);
 });

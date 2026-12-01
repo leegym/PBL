@@ -43,8 +43,12 @@ export function Header(props) {
 // [미리보기]
 // A4 비율
 export function DocPages(props) {
+  const total = Math.max(0, Number(props.count) || 0);
+  if (!props.id || total === 0) {
+    return null;
+  }
   const pages = [];
-  for (let n = 1; n <= props.count; n++) {
+  for (let n = 1; n <= total; n++) {
     pages.push(n);
   }
 
@@ -53,13 +57,17 @@ export function DocPages(props) {
       {pages.map(function (n) {
         return (
           <View key={n} style={{ marginBottom: 14 }}>
-            <Image
-              source={{ uri: fileUrl("/api/contracts/" + props.id + "/pages/" + n) }}
-              style={{ width: "100%", aspectRatio: 1 / 1.414, backgroundColor: color.soft, borderWidth: 1, borderColor: color.line, borderRadius: 8 }}
-              resizeMode="contain"
-            />
-            {props.count > 1 ? (
-              <Text style={{ textAlign: "center", fontSize: 12, color: color.gray, marginTop: 4 }}>{n} / {props.count}쪽</Text>
+            <View style={{ width: "100%", aspectRatio: 1 / 1.414, backgroundColor: color.soft, borderWidth: 1, borderColor: color.line, borderRadius: 8, overflow: "hidden" }}>
+              <Image
+                source={{ uri: fileUrl("/api/contracts/" + props.id + "/pages/" + n), headers: { "ngrok-skip-browser-warning": "true" } }}
+                style={{ width: "100%", height: "100%" }}
+                resizeMode="contain"
+                resizeMethod="resize"
+                fadeDuration={0}
+              />
+            </View>
+            {total > 1 ? (
+              <Text style={{ textAlign: "center", fontSize: 12, color: color.gray, marginTop: 4 }}>{n} / {total}쪽</Text>
             ) : null}
           </View>
         );

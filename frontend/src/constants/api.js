@@ -35,7 +35,7 @@ export async function api(path, method, body) {
     }
     const isFile = typeof FormData !== "undefined" && body instanceof FormData;
 
-    const headers = {};
+    const headers = { "ngrok-skip-browser-warning": "true" };
     if (currentUserId) {
         headers["X-User-Id"] = currentUserId;
     }
@@ -45,13 +45,12 @@ export async function api(path, method, body) {
         headers: headers,
     };
     if (isFile) {
-        options.body = body; // 자동 헤더
+        options.body = body;
     } else if (body !== undefined) {
         options.headers["Content-Type"] = "application/json";
         options.body = JSON.stringify(body);
     }
 
-    // 타임아웃
     let waitTime = 8000;
     if (isFile) {
         waitTime = 60000;
@@ -66,7 +65,6 @@ export async function api(path, method, body) {
     try {
         res = await fetch(SERVER + path, options);
     } catch (e) {
-        // 원인 표시
         if (e.name === "AbortError") {
             throw new Error("서버가 응답하지 않아요 (" + waitTime / 1000 + "초 넘게 기다림): " + SERVER);
         }
@@ -74,16 +72,23 @@ export async function api(path, method, body) {
     } finally {
         clearTimeout(timer);
     }
-    const data = await res.json();
+    const raw = await res.text();
+    let data = {};
+    try {
+        data = raw ? JSON.parse(raw) : {};
+    } catch (e) {
+        throw new Error("서버 응답 오류 (" + res.status + ")");
+    }
     if (!res.ok) {
-        throw new Error(data.error);
+        throw new Error(data.error || data.detail || "요청 처리 실패 (" + res.status + ")");
     }
     return data;
 }
 
-// 파일 주소
 export function fileUrl(path) {
-    return SERVER + path + "?user_id=" + currentUserId;
+    if (!path) return "";
+    if (path.startsWith("http://") || path.startsWith("https://")) return path;
+    return SERVER + path + "?user_id=" + encodeURIComponent(currentUserId);
 }
 
 // 초 제거
