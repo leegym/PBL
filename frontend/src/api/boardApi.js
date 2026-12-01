@@ -10,7 +10,7 @@ function getBoardServerOrigin() { // api.js에서는 function serverAddress()
   }
 
   // 2. 단독 .apk 앱일 때: 고정 ngrok 주소 사용
-  return '서버주소';
+  return 'https://repose-scarecrow-matrix.ngrok-free.dev';
 }
 
 const SERVER_ORIGIN = getBoardServerOrigin();

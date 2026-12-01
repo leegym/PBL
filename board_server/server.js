@@ -8,6 +8,8 @@ const { json } = require('stream/consumers');
 const app = express();
 const http = require("http");
 const zlib = require('zlib');
+require('dotenv').config();
+
 
 app.use(cors());
 
@@ -43,11 +45,11 @@ const pbkdf2Promise = util.promisify(crypto.pbkdf2);
 
 // Postgress 연결 설정
 const client = new Client({
-    user: 'postgres',
-    host: 'localhost',
-    database: 'LAW',
-    password: '비번',
-    port: 5432,
+    user: process.env.DB_USER,
+    host: process.env.DB_HOST,
+    database: process.env.DB_NAME,
+    password: process.env.DB_PASSWORD,
+    port: Number(process.env.DB_PORT) || 5432,
 });
 
 const hasContractAddress = async(userId, targetAddress) => {
