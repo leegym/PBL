@@ -1,5 +1,4 @@
-﻿$ignoreContent = @"
-board_server/
+﻿board_server/
 life_server/
 DATA/
 json/
@@ -13,4 +12,3 @@ json/
 **/.env
 **/.env.*
 *.apk
-"@
