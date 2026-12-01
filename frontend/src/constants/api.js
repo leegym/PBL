@@ -1,23 +1,21 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 
-// 서버 주소
-const SERVER_PORT = 3000;
-
 function serverAddress() {
-  // 1. PC 웹 브라우저로 실행할 때
   if (Platform.OS === 'web') {
     return 'http://localhost:3000';
   }
 
-  // 2. Expo Go 개발 모드일 때 (실행 중인 PC의 와이파이 IP로 자동 연결)
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];
-    return `http://${pcIp}:3000`; // Node(8080) 프록시를 거쳐 가려면 :8080 사용도 가능
+    return `http://${pcIp}:8080`;
   }
 
-  // 3. 단독 .apk 앱일 때: 고정 ngrok 주소 사용 (8080 서버가 3000으로 프록시 전달)
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
   return 'https://repose-scarecrow-matrix.ngrok-free.dev';
 }
 

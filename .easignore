@@ -1,0 +1,16 @@
+﻿$ignoreContent = @"
+board_server/
+life_server/
+DATA/
+json/
+*.py
+*.sql
+*.csv
+**/node_modules/
+**/.expo/
+**/android/app/build/
+**/android/.cxx/
+**/.env
+**/.env.*
+*.apk
+"@

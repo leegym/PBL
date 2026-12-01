@@ -1,15 +1,19 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-function getBoardServerOrigin() { // api.js에서는 function serverAddress()
-  // 1. Expo Go 개발 모드일 때: 현재 실행 중인 컴퓨터의 로컬 IP:8080으로 자동 연결
+function getBoardServerOrigin() {
+  // 1. Expo Go 개발 모드일 때만 PC 로컬 와이파이 IP 사용
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];
     return `http://${pcIp}:8080`;
   }
 
-  // 2. 단독 .apk 앱일 때: 고정 ngrok 주소 사용
+  // 2. 빌드된 .apk 앱일 때: EAS 환경변수 우선, 없으면 고정 ngrok HTTPS 주소 사용
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
   return 'https://repose-scarecrow-matrix.ngrok-free.dev';
 }
 
