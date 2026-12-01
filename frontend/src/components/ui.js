@@ -6,6 +6,7 @@ import { router, usePathname } from "expo-router";
 import { fileUrl } from "../constants/api";
 import { color } from "../constants/styles";
 
+
 // [글씨체]
 function fontOf(style) {
   const flat = StyleSheet.flatten(style) || {};
@@ -17,7 +18,7 @@ function fontOf(style) {
 }
 
 export function Text(props) {
-  return <RNText {...props} style={[props.style, fontOf(props.style)]} />;
+  return <RNText {...props} style={[props.style, fontOf(props.style),{includeFontPadding:false}]} />;
 }
 
 export function TextInput(props) {

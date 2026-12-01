@@ -29,8 +29,8 @@ export default function Chat() {
               <View style={{ alignItems: "flex-end", marginLeft: 8 }}>
                 <Text style={{ fontSize: 11, color: color.gray }}>{room.time}</Text>
                 {room.unread > 0 ? (
-                  <View style={{ backgroundColor: color.main, borderRadius: 9, minWidth: 18, height: 18, alignItems: "center", justifyContent: "center", marginTop: 4 }}>
-                    <Text style={{ color: "#fff", fontSize: 11, fontWeight: "bold" }}>{room.unread}</Text>
+                  <View style={{ backgroundColor: color.main, borderRadius: 9, minWidth: 18, height: 18, alignItems: "center", justifyContent: "center", marginTop: 3 }}>
+                    <Text style={{ color: "#fff", fontSize: 11, fontWeight: "bold", includeFontPadding: false }}>{room.unread}</Text>
                   </View>
                 ) : null}
               </View>

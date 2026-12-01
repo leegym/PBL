@@ -6,7 +6,7 @@ import { BottomBar, Header, Text, TextInput } from "../components/ui";
 import { api, dday, shortTime } from "../constants/api";
 import { syncAlarms, typeNames } from "../constants/notify";
 import { color, ls as s } from "../constants/styles";
-
+import { useAuth } from "../context/AuthContext";
 // 종류 추정
 function guessType(title) {
   if (title.includes("월세")) {
@@ -23,6 +23,7 @@ function guessType(title) {
 }
 
 export default function ScheduleScreen() {
+  const { isLoggedIn, requireAuth } = useAuth();
   const [list, setList] = useState([]);
   const [error, setError] = useState("");
 
@@ -33,6 +34,11 @@ export default function ScheduleScreen() {
   const [time, setTime] = useState(""); // "10:00"
 
   async function load() {
+    if (!isLoggedIn) {
+      setList([]);
+      setError("");
+      return;
+    }
     try {
       setList(await api("/api/schedules"));
       setError("");
@@ -43,9 +49,10 @@ export default function ScheduleScreen() {
 
   useEffect(function () {
     load();
-  }, []);
+  }, [isLoggedIn]);
 
   async function add() {
+    if (!requireAuth("생활 알림")) return;
     if (title.trim() === "") {
       Alert.alert("일정 이름을 적어주세요");
       return;
@@ -87,6 +94,7 @@ export default function ScheduleScreen() {
   }
 
   function remove(item) {
+    if (!requireAuth("생활 알림")) return;
     Alert.alert("삭제할까요?", item.title, [
       { text: "취소" },
       {
@@ -120,7 +128,7 @@ export default function ScheduleScreen() {
         }
         return (
           <View key={item.id} style={[s.card, s.row]}>
-            <Text style={{ width: 56, fontWeight: "bold", color: color.main }}>{dday(item.schedule_date)}</Text>
+            <Text style={{ width: 56, fontWeight: "bold", color: color.main,includeFontPadding:false}}>{dday(item.schedule_date)}</Text>
             <View style={{ flex: 1 }}>
               <Text style={s.big}>[{typeNames[item.type]}] {item.title}</Text>
               <Text style={s.small}>{info}</Text>

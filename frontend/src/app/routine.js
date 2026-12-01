@@ -5,11 +5,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { BottomBar, Header, Text, TextInput } from "../components/ui";
 import { api, shortTime } from "../constants/api";
 import { ls as s } from "../constants/styles";
+import { useAuth } from "../context/AuthContext";
 
 const days = ["월", "화", "수", "목", "금", "토", "일"];
 const repeatNames = { none: "한 번", daily: "매일", weekly: "요일마다", monthly: "매월" };
 
 export default function RoutineScreen() {
+  const { isLoggedIn, requireAuth } = useAuth();
   const [todayList, setTodayList] = useState([]);
   const [allList, setAllList] = useState([]);
   const [error, setError] = useState("");
@@ -23,6 +25,12 @@ export default function RoutineScreen() {
 
   // 목록 로드
   async function load() {
+    if (!isLoggedIn) {
+      setTodayList([]);
+      setAllList([]);
+      setError("");
+      return;
+    }
     try {
       setTodayList(await api("/api/todos/today"));
       setAllList(await api("/api/todos"));
@@ -34,10 +42,11 @@ export default function RoutineScreen() {
 
   useEffect(function () {
     load();
-  }, []);
+  }, [isLoggedIn]);
 
   // 완료 토글
   async function check(id) {
+    if (!requireAuth("루틴 관리")) return;
     try {
       await api("/api/todos/" + id + "/check", "POST");
       load();
@@ -57,6 +66,7 @@ export default function RoutineScreen() {
 
   // 루틴 추가
   async function add() {
+    if (!requireAuth("루틴 관리")) return;
     if (title.trim() === "") {
       Alert.alert("루틴 이름을 적어주세요");
       return;
@@ -104,6 +114,7 @@ export default function RoutineScreen() {
 
   // 루틴 삭제
   function remove(item) {
+    if (!requireAuth("루틴 관리")) return;
     Alert.alert("삭제할까요?", item.title, [
       { text: "취소" },
       {

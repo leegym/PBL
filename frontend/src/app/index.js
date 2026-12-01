@@ -7,6 +7,8 @@ import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Text } from "../components/ui";
 import { api } from "../constants/api";
 import { color, s } from "../constants/styles";
+import { useAuth } from "../context/AuthContext";
+import { fetchListings } from "../api/boardApi";
 
 // 표시 개수
 const FAVORITE_COUNT = 2;
@@ -15,8 +17,8 @@ const FAVORITE_COUNT = 2;
 const menus = [
   { icon: "document-text-outline", name: "계약서\n분석", go: "/analysis" },
   { icon: "search-outline", name: "등기부\n분석", go: "/analysis" },
-  { icon: "home-outline", name: "매물\n게시판", go: "/community?part=room" },
-  { icon: "trending-up-outline", name: "시세\n게시판", go: "/community?part=room" },
+  { icon: "home-outline", name: "매물\n게시판", go: "/listings" },
+  { icon: "trending-up-outline", name: "실거래가\n분석", go: "/community" },
 ];
 
 // 메뉴 목록
@@ -32,7 +34,7 @@ const menuGroups = [
     title: "커뮤니티",
     items: [
       { icon: "chatbox-ellipses-outline", name: "캠퍼스 게시판", go: "/community?part=campus" },
-      { icon: "home-outline", name: "매물 게시판", go: "/community?part=room" },
+      { icon: "home-outline", name: "매물 게시판", go: "/listings" },
       { icon: "chatbubbles-outline", name: "채팅", go: "/chat" },
     ],
   },
@@ -102,11 +104,28 @@ function MenuPanel(props) {
 }
 
 export default function Home() {
+  const { isLoggedIn, requireAuth } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [contracts, setContracts] = useState([]); // 내 계약서
+  const [recentListings, setRecentListings] = useState([]);
   const [error, setError] = useState("");
 
-  async function loadContracts() {
+  async function loadHomeData() {
+    // 1. 매물 미리보기 로드 (게스트도 열람 가능)
+    try {
+      const list = await fetchListings("all", "none", "");
+      setRecentListings(Array.isArray(list) ? list.slice(0, 6) : []);
+    } catch (e) {
+      setRecentListings([]);
+    }
+
+    // 2. 내 계약서 목록 로드 (로그인 회원만 호출)
+    if (!isLoggedIn) {
+      setContracts([]);
+      setError("");
+      return;
+    }
+
     try {
       setContracts(await api("/api/contracts"));
       setError("");
@@ -115,10 +134,12 @@ export default function Home() {
     }
   }
 
-  // 보일 때 갱신
-  useFocusEffect(useCallback(function () {
-    loadContracts();
-  }, []));
+  // 보일때 갱신
+  useFocusEffect(
+    useCallback(function () {
+      loadHomeData();
+    }, [isLoggedIn])
+  );
 
   return (
     <SafeAreaView style={s.page} edges={["top"]}>
@@ -159,7 +180,7 @@ export default function Home() {
 
         {/* 올리기 카드 */}
         {error === "" && contracts.length === 0 ? (
-          <TouchableOpacity style={[s.box, s.row, { padding: 14, borderStyle: "dashed", borderColor: "#ccc" }]} onPress={function () { router.push("/upload"); }}>
+          <TouchableOpacity style={[s.box, s.row, { padding: 14, borderStyle: "dashed", borderColor: "#ccc" }]} onPress={function () { if (!requireAuth("계약서 업로드")) return; router.push("/upload"); }}>
             <Ionicons name="cloud-upload-outline" size={22} color="#9aa6c2" style={{ marginRight: 10 }} />
             <Text style={{ flex: 1, fontSize: 13, color: color.gray }}>계약서·등기부 PDF를 올려 보세요</Text>
           </TouchableOpacity>
@@ -181,11 +202,28 @@ export default function Home() {
         {/* 매물 게시판 */}
         <View style={s.sectionHead}>
           <Text style={s.sectionTitle}>매물 게시판</Text>
-          <TouchableOpacity onPress={function () { router.push("/community?part=room"); }}>
+          <TouchableOpacity onPress={function () { router.push("/listings"); }}>
             <Text style={s.more}>더보기 ›</Text>
           </TouchableOpacity>
         </View>
-        <Text style={{ color: "#aaa", marginVertical: 20, textAlign: "center" }}>아직 올라온 매물이 없어요</Text>
+        {recentListings.length === 0 ? (
+          <Text style={{ color: "#aaa", marginVertical: 20, textAlign: "center" }}>아직 올라온 매물이 없어요</Text>
+        ) : (
+          recentListings.map(function (item) {
+            return (
+              <TouchableOpacity key={item.id} style={[s.box, { padding: 14, marginBottom: 8 }]}
+                onPress={function () {
+                  router.push({ pathname: "/post/" + item.id, params: { type: "listing" } });
+                }}>
+                <View style={s.row}>
+                  <Text style={{ flex: 1, fontSize: 15, fontWeight: "bold", color: color.text }} numberOfLines={1}>{item.buildingName}</Text>
+                  <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>{item.priceText}</Text>
+                </View>
+                <Text style={{ fontSize: 12, color: color.gray, marginTop: 4 }} numberOfLines={1}>{item.campusText} · {item.dongText} · {item.areaText}</Text>
+              </TouchableOpacity>
+            );
+          })
+        )}
       </ScrollView>
       <BottomBar />
 

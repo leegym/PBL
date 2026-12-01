@@ -6,12 +6,19 @@ import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api, fileUrl } from "../constants/api";
 import { color, s } from "../constants/styles";
+import { useAuth } from "../context/AuthContext";
 
 export default function AnalysisList() {
+  const { isLoggedIn, requireAuth } = useAuth();
   const [contracts, setContracts] = useState([]);
   const [error, setError] = useState("");
 
   async function load() {
+    if (!isLoggedIn) {
+      setContracts([]);
+      setError("");
+      return;
+    }
     try {
       setContracts(await api("/api/contracts"));
       setError("");
@@ -23,8 +30,13 @@ export default function AnalysisList() {
   // 보일 때 갱신
   useFocusEffect(useCallback(function () {
     load();
-  }, []));
+  }, [isLoggedIn]));
 
+  function goUpload() {
+    if (!requireAuth("계약서 업로드")) return;
+    router.push("/upload");
+  }
+  
   return (
     <SafeAreaView style={s.page} edges={["top"]}>
       <Header back title="계약서 분석" />
@@ -50,14 +62,14 @@ export default function AnalysisList() {
           })}
 
           {/* 추가 카드 */}
-          <TouchableOpacity style={s.card} onPress={function () { router.push("/upload"); }}>
+          <TouchableOpacity style={s.card} onPress={goUpload}>
             <View style={[s.thumb, { borderStyle: "dashed", borderColor: "#ccc" }]}>
               <Text style={{ fontSize: 40, color: "#bbb" }}>＋</Text>
             </View>
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={[s.button, { marginTop: 10 }]} onPress={function () { router.push("/upload"); }}>
+        <TouchableOpacity style={[s.button, { marginTop: 10 }]} onPress={goUpload}>
           <Text style={s.buttonText}>＋ 계약서 올리기</Text>
         </TouchableOpacity>
       </ScrollView>

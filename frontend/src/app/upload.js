@@ -9,13 +9,16 @@ import { File } from "expo-file-system";
 import { BottomBar, DocPages, Header, Text } from "../components/ui";
 import { api } from "../constants/api";
 import { color, s } from "../constants/styles";
+import { useAuth } from "../context/AuthContext";
 
 export default function Upload() {
+  const { requireAuth } = useAuth();
   const [contract, setContract] = useState(null); // 올린 계약서
   const [uploading, setUploading] = useState(false);
 
   // PDF 업로드
   async function pickFile() {
+    if (!requireAuth("계약서 업로드")) return;
     if (uploading) {
       return;
     }

@@ -1,0 +1,789 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+function getBoardServerOrigin() { // api.js에서는 function serverAddress()
+  // 1. Expo Go 개발 모드일 때: 현재 실행 중인 컴퓨터의 로컬 IP:8080으로 자동 연결
+  const debuggerHost = Constants.expoConfig?.hostUri;
+  if (__DEV__ && debuggerHost) {
+    const pcIp = debuggerHost.split(':')[0];
+    return `http://${pcIp}:8080`;
+  }
+
+  // 2. 단독 .apk 앱일 때: 고정 ngrok 주소 사용
+  return '서버주소';
+}
+
+const SERVER_ORIGIN = getBoardServerOrigin();
+const BASE_URL = `${SERVER_ORIGIN}/api`;
+
+// ngrok HTML 경고 페이지 차단 및 안전한 JSON 파싱 공통 함수
+async function requestJson(path, options = {}) {
+    const res = await fetch(`${BASE_URL}${path}`, {
+        ...options,
+        headers: {
+            Accept: 'application/json',
+            'ngrok-skip-browser-warning': 'true',
+            ...(options.headers || {}),
+        },
+    });
+
+    const text = await res.text();
+    const trimmed = text.trim();
+
+    if (trimmed.startsWith('<')) {
+        throw new Error(`서버가 JSON 대신 HTML을 반환했습니다 (status: ${res.status}, path: ${path})`);
+    }
+
+    let data = null;
+    if (trimmed) {
+        try {
+            data = JSON.parse(trimmed);
+        } catch (err) {
+            throw new Error(`응답 파싱 실패 (${res.status}): ${trimmed.slice(0, 80)}`);
+        }
+    }
+
+    return { ok: res.ok, status: res.status, data };
+}
+
+export const BOARDS = [
+    { id: 'all', name: '통합 게시판', region: '전체' },
+    { id: 'gajwa', name: '가좌동 게시판', region: '가좌동' },
+    { id: 'chilam', name: '칠암동 게시판', region: '칠암동' },
+];
+
+export const MENU = [
+    { id: 'scrap', name: '스크랩', icon: 'bookmark' },
+    { id: 'myPosts', name: '내가 쓴 글', icon: 'edit-3' },
+];
+
+// 현재 로그인한 회원 상태 동기화 (AuthContext와 자동 연동)
+let currentAuthUser = null;
+// 매물 스크랩은 DB users.scrap_post_ids(게시글 전용)와 충돌하지 않도록 회원별 분리 관리
+const scrappedListingsByUser = {};
+
+// 매물 전체 목록 메모리 캐시 (ngrok 중복 요청 및 렉 방지)
+let listingsCache = {
+    items: null,
+    fetchedAt: 0,
+    pendingPromise: null,
+};
+const LISTINGS_CACHE_TTL = 60 * 1000; // 1분간 캐시 유지
+
+export const setApiAuthUser = (userData) => {
+    currentAuthUser = userData && userData.id ? userData : null;
+};
+
+const getActiveUserId = (explicitUserId) => {
+    if (explicitUserId) return Number(explicitUserId);
+    return currentAuthUser && currentAuthUser.id ? Number(currentAuthUser.id) : null;
+};
+
+const isPostScrappedByUser = (postId) => {
+    if (!currentAuthUser || !Array.isArray(currentAuthUser.scrap_post_ids)) return false;
+    return currentAuthUser.scrap_post_ids.map(Number).includes(Number(postId));
+};
+
+const isPostLikedByUser = (postId) => {
+    if (!currentAuthUser || !Array.isArray(currentAuthUser.liked_post_ids)) return false;
+    return currentAuthUser.liked_post_ids.map(Number).includes(Number(postId));
+};
+
+const isListingScrappedByUser = (listingId) => {
+    const uid = getActiveUserId();
+    if (!uid || !scrappedListingsByUser[uid]) return false;
+    return scrappedListingsByUser[uid].has(String(listingId));
+};
+
+// 시간 변환 함수
+const formatTime = (dateString) => {
+    if (!dateString) return '방금';
+    const diff = Math.floor((Date.now() - new Date(dateString).getTime()) / 60000);
+    if (diff < 1) return '방금';
+    if (diff < 60) return `${diff}분 전`;
+    if (diff < 1440) return `${Math.floor(diff / 60)}시간 전`;
+    return new Date(dateString).toLocaleDateString();
+};
+
+const parseimageURL = (image_path) => {
+    if (!image_path) return [];
+
+    let list = [];
+    if (Array.isArray(image_path)) {
+        list = image_path;
+    } else if (typeof image_path === 'string') {
+        const trimmed = image_path.trim();
+        if (trimmed.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                list = Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                list = trimmed.replace(/^\[|\]$/g, '').split(',');
+            }
+        } else {
+            list = trimmed.split(',');
+        }
+    }
+
+    return list
+        .map((url) => String(url).trim().replace(/^['"]+|['"]+$/g, ''))
+        .filter(Boolean)
+        .map((url) => {
+            if (url.includes('pstatic.net')) {
+                return `${BASE_URL}/image-proxy?url=${encodeURIComponent(url)}`;
+            }
+            return url;
+        });
+};
+
+// 1. 게시글 / 매물 / 스크랩 / 내가 쓴 글 목록 조회
+export const fetchPosts = async (
+    category = 'all',
+    sortBy = 'latest',
+    listingCampus = 'all',
+    listingPriceSort = 'none',
+    listingSearch = ''
+) => {
+    try {
+        if (category === 'listing') {
+            return await fetchListings(listingCampus, listingPriceSort, listingSearch);
+        }
+
+        const activeUserId = getActiveUserId();
+        if ((category === 'scrap' || category === 'myPosts') && !activeUserId) {
+            return [];
+        }
+
+        const query_category = category === 'gajwa' || category === 'chilam' ? category : 'all';
+        const { ok, data: rows } = await requestJson(
+            `/posts?category=${query_category}&sortBy=${sortBy}`
+        );
+        if (!ok) return [];
+
+        let posts = Array.isArray(rows)
+            ? rows.map((row) => {
+                  const isMine = Boolean(activeUserId && Number(row.user_id) === activeUserId);
+                  return {
+                      ...row,
+                      images: parseimageURL(row.image_path),
+                      boardName: row.campus === 'chilam' ? '칠암동' : '가좌동',
+                      author: row.is_anonymous
+                          ? '익명'
+                          : row.nickname
+                          ? String(row.nickname).trim()
+                          : '탈퇴한 회원',
+                      createdAt: formatTime(row.created_at),
+                      commentCount: Number(row.comment_count) || 0,
+                      isScrapped: isPostScrappedByUser(row.id),
+                      isLiked: isPostLikedByUser(row.id),
+                      isMine,
+                  };
+              })
+            : [];
+
+        if (category === 'scrap') {
+            const listings = await fetchListings('all', 'none', '');
+            return [...posts, ...listings].filter((p) => p.isScrapped);
+        } else if (category === 'myPosts') {
+            posts = posts.filter((p) => p.isMine);
+        }
+
+        return posts;
+    } catch (error) {
+        console.error('목록 조회 실패:', error);
+        return [];
+    }
+};
+
+// 대댓글 트리 정렬 함수
+const comment_tree = (reply_comments, postAuthorId) => {
+    const childrenMap = {};
+    const roots = [];
+    const anonMap = {};
+    let anonSeq = 1;
+
+    const likedCommentIds =
+        currentAuthUser && Array.isArray(currentAuthUser.liked_comment_ids)
+            ? currentAuthUser.liked_comment_ids.map(Number)
+            : [];
+
+    const formatted = reply_comments.map((c, index) => {
+        let authorLabel = '탈퇴한 회원';
+        if (c.is_deleted) {
+            authorLabel = '(삭제)';
+        } else if (c.is_anonymous) {
+            if (postAuthorId && c.user_id && Number(c.user_id) === Number(postAuthorId)) {
+                authorLabel = '익명(글쓴이)';
+            } else if (c.user_id) {
+                const key = String(c.user_id);
+                if (!anonMap[key]) {
+                    anonMap[key] = `익명${anonSeq++}`;
+                }
+                authorLabel = anonMap[key];
+            } else {
+                authorLabel = `익명${index + 1}`;
+            }
+        } else if (c.nickname) {
+            authorLabel = String(c.nickname).trim();
+        }
+
+        return {
+            ...c,
+            author: authorLabel,
+            content: c.is_deleted ? '삭제된 댓글입니다.' : c.content,
+            createdAt: formatTime(c.created_at),
+            isDeleted: c.is_deleted,
+            like_count: Number(c.like_count) || 0,
+            isLiked: likedCommentIds.includes(Number(c.id)),
+        };
+    });
+
+    formatted.forEach((c) => {
+        if (c.parent_id) {
+            const pKey = String(c.parent_id);
+            if (!childrenMap[pKey]) childrenMap[pKey] = [];
+            childrenMap[pKey].push(c);
+        } else {
+            roots.push(c);
+        }
+    });
+
+    const result = [];
+    const traverse = (comment, depth) => {
+        result.push({ ...comment, depth });
+        const children = childrenMap[String(comment.id)] || [];
+        children.forEach((child) => traverse(child, depth + 1));
+    };
+
+    roots.forEach((root) => traverse(root, 0));
+    return result;
+};
+
+// 2. 게시글 상세 조회
+export const postDetail = async (id) => {
+    const targetId = Array.isArray(id) ? id[0] : id;
+    const { ok, data: row } = await requestJson(`/posts/${targetId}`);
+    if (!ok || !row) throw new Error('게시글 조회 실패');
+
+    const activeUserId = getActiveUserId();
+    const raw_comments = Array.isArray(row.comments) ? row.comments : [];
+    const thread_comments = comment_tree(raw_comments, row.user_id);
+    const parsedImages = parseimageURL(row.image_path);
+
+    return {
+        ...row,
+        image: parsedImages,
+        images: parsedImages,
+        boardName: row.campus === 'chilam' ? '칠암동' : '가좌동',
+        author: row.is_anonymous
+            ? '익명'
+            : row.nickname
+            ? String(row.nickname).trim()
+            : '탈퇴한 회원',
+        createdAt: formatTime(row.created_at),
+        commentCount: raw_comments.filter((c) => !c.is_deleted).length,
+        isScrapped: isPostScrappedByUser(row.id),
+        isLiked: isPostLikedByUser(row.id),
+        isMine: Boolean(activeUserId && Number(row.user_id) === activeUserId),
+        comments: thread_comments,
+    };
+};
+
+// 3. 게시글 작성
+export const createPost = async ({
+    user_id,
+    campus,
+    boardId,
+    post_type,
+    postType,
+    title,
+    content,
+    images = [],
+    image_path = [],
+    is_anonymous,
+    isAnonymous,
+}) => {
+    const finalUserId = getActiveUserId(user_id);
+    if (!finalUserId) {
+        throw new Error('로그인이 필요한 기능입니다.');
+    }
+
+    const raw_campus = campus || boardId;
+    const valid_campus = raw_campus === 'chilam' ? 'chilam' : 'gajwa';
+
+    const raw_postType = post_type || postType;
+    const valid_postType = raw_postType === 'question' ? 'question' : 'free';
+
+    const valid_IsAnonymous =
+        is_anonymous !== undefined ? is_anonymous : isAnonymous !== undefined ? isAnonymous : true;
+
+    const raw_images = images.length > 0 ? images : image_path;
+    const uri_list = Array.isArray(raw_images)
+        ? raw_images
+              .slice(0, 5)
+              .map((img) => (typeof img === 'string' ? img : img && img.uri))
+              .filter(Boolean)
+        : [];
+    const imagePath_JSON = uri_list.length > 0 ? JSON.stringify(uri_list) : null;
+
+    const { ok, data } = await requestJson('/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            user_id: finalUserId,
+            campus: valid_campus,
+            post_type: valid_postType,
+            title: title.trim(),
+            content: content.trim(),
+            image_path: imagePath_JSON,
+            is_anonymous: Boolean(valid_IsAnonymous),
+        }),
+    });
+
+    if (!ok) throw new Error((data && data.error) || '글 작성 실패');
+    return data;
+};
+
+// 4. 게시글 공감 토글
+export const likePost = async (postId, userId) => {
+    const targetId = Array.isArray(postId) ? postId[0] : postId;
+    const finalUserId = getActiveUserId(userId);
+
+    const { ok, data } = await requestJson(`/posts/${targetId}/like`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+
+    if (!ok) throw new Error((data && data.error) || '공감 처리에 실패했습니다.');
+
+    if (currentAuthUser && Array.isArray(data.liked_post_ids)) {
+        currentAuthUser = { ...currentAuthUser, liked_post_ids: data.liked_post_ids };
+    }
+    return data;
+};
+
+// 5. 게시글 / 매물 스크랩 토글
+export const scrap_toggle = async (postId, userId, isListing = false) => {
+    const targetId = Array.isArray(postId) ? postId[0] : postId;
+    const finalUserId = getActiveUserId(userId);
+
+    if (!finalUserId) {
+        throw new Error('로그인이 필요한 기능입니다.');
+    }
+
+    if (isListing) {
+        if (!scrappedListingsByUser[finalUserId]) {
+            scrappedListingsByUser[finalUserId] = new Set();
+        }
+        const key = String(targetId);
+        let scrapped = false;
+        if (scrappedListingsByUser[finalUserId].has(key)) {
+            scrappedListingsByUser[finalUserId].delete(key);
+            scrapped = false;
+        } else {
+            scrappedListingsByUser[finalUserId].add(key);
+            scrapped = true;
+        }
+        return {
+            scrapped,
+            scrap_post_ids: currentAuthUser ? currentAuthUser.scrap_post_ids || [] : [],
+        };
+    }
+
+    const { ok, data } = await requestJson(`/posts/${targetId}/scrap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+
+    if (!ok) {
+        throw new Error((data && data.error) || '스크랩 처리에 실패했습니다.');
+    }
+
+    if (currentAuthUser && Array.isArray(data.scrap_post_ids)) {
+        currentAuthUser = { ...currentAuthUser, scrap_post_ids: data.scrap_post_ids };
+    }
+    return data;
+};
+
+// 6. 댓글 및 대댓글 작성
+export const add_comment = async (
+    postId,
+    { user_id, content, isAnonymous = true, parentId = null }
+) => {
+    const targetId = Array.isArray(postId) ? postId[0] : postId;
+    const finalUserId = getActiveUserId(user_id);
+
+    const { ok, data } = await requestJson(`/posts/${targetId}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            user_id: finalUserId,
+            content: content.trim(),
+            is_anonymous: Boolean(isAnonymous),
+            parent_id: parentId,
+        }),
+    });
+
+    if (!ok) throw new Error((data && data.error) || '댓글 작성 실패');
+    return data;
+};
+
+// 7. 댓글 좋아요 토글
+export const toggleCommentLike = async (commentId, userId) => {
+    const finalUserId = getActiveUserId(userId);
+    const { ok, data } = await requestJson(`/comments/${commentId}/like`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+
+    if (!ok) throw new Error((data && data.error) || '댓글 좋아요 실패');
+
+    if (currentAuthUser && Array.isArray(data.liked_comment_ids)) {
+        currentAuthUser = { ...currentAuthUser, liked_comment_ids: data.liked_comment_ids };
+    }
+    return data;
+};
+
+// 8. 게시글 삭제
+export const deletePost = async (postId, userId) => {
+    const targetId = String(Array.isArray(postId) ? postId[0] : postId);
+    const finalUserId = getActiveUserId(userId);
+
+    const { ok } = await requestJson(`/posts/${targetId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+
+    if (!ok) throw new Error('게시글 삭제 실패');
+
+    if (currentAuthUser && Array.isArray(currentAuthUser.scrap_post_ids)) {
+        currentAuthUser = {
+            ...currentAuthUser,
+            scrap_post_ids: currentAuthUser.scrap_post_ids.filter(
+                (id) => Number(id) !== Number(targetId)
+            ),
+        };
+    }
+    return true;
+};
+
+const ROOM_TYPE_LABELS = {
+    one_room: '원룸',
+    two_room: '투룸',
+    officetel: '오피스텔',
+    etc: '기타',
+};
+
+const formatFloor = (floor) => {
+    if (floor === null || floor === undefined || floor === '') return '정보 없음';
+    const num = Number(floor);
+    if (Number.isNaN(num)) return String(floor);
+    return num < 0 ? `지하 ${Math.abs(num)}층` : `${num}층`;
+};
+
+const formatListing = (row) => {
+    const parsedImages = parseimageURL(row.image_path);
+
+    const addrParts = row.address
+        ? String(row.address)
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+        : [];
+    const roadAddress = addrParts.length >= 2 ? addrParts[0] : '';
+    const jibunAddress = addrParts.length >= 2 ? addrParts[1] : addrParts[0] || '';
+    const formattedAddr =
+        addrParts.length >= 2
+            ? `${addrParts[0]} (${addrParts[1]})`
+            : addrParts[0] || '주소 정보 없음';
+
+    const optionList = row.options
+        ? String(row.options)
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+        : [];
+
+    const cleanName =
+        row.building_name && String(row.building_name).trim() !== '일반원룸'
+            ? String(row.building_name).trim()
+            : '일반 원룸';
+
+    // 검색 및 정렬 시 매번 문자열/날짜를 재가공하지 않도록 최초 1회 미리 계산
+    const searchTarget = `${String(row.address || '')}${String(row.building_name || '')}`
+        .replace(/\s+/g, '')
+        .toLowerCase();
+    const createdMs = row.created_at ? new Date(row.created_at).getTime() || 0 : 0;
+
+    return {
+        ...row,
+        _searchTarget: searchTarget,
+        _createdMs: createdMs,
+        rawAddress: row.address || '',
+        isListing: true,
+        images: parsedImages,
+        image: parsedImages,
+        campusText: row.campus === 'chilam' ? '칠암캠퍼스' : '가좌캠퍼스',
+        dongText: row.dong || '정보 없음',
+        roadAddress,
+        jibunAddress,
+        address: formattedAddr,
+        buildingName: cleanName,
+        roomTypeText: ROOM_TYPE_LABELS[row.room_type] || row.room_type || '원룸',
+        areaText:
+            row.area_m2 !== null && row.area_m2 !== undefined ? `${row.area_m2}㎡` : '정보 없음',
+        floorText: formatFloor(row.floor),
+        depositText: `${row.deposit !== null && row.deposit !== undefined ? row.deposit : 0}만원`,
+        monthlyRentText: `${
+            row.monthly_rent !== null && row.monthly_rent !== undefined ? row.monthly_rent : 0
+        }만원`,
+        maintenanceFeeText:
+            Number(row.maintenance_fee) > 0 ? `${row.maintenance_fee}만원` : '없음 (0원)',
+        priceText: `보증금 ${row.deposit} / 월세 ${row.monthly_rent}`,
+        optionList,
+        descriptionText: row.description || '등록된 상세 설명이 없습니다.',
+        boardName: '매물',
+        avgRating: Number(row.avg_rating) || 0,
+        reviewCount: Number(row.review_count) || 0,
+        createdAt: formatTime(row.created_at),
+        isScrapped: isListingScrappedByUser(row.id),
+        isMine: false,
+    };
+};
+
+// 전체 매물을 1회 받아와 메모리에 캐시 (동시 중복 호출 합치기 포함)
+async function getMasterListings(forceRefresh = false) {
+    const now = Date.now();
+    if (
+        !forceRefresh &&
+        listingsCache.items &&
+        now - listingsCache.fetchedAt < LISTINGS_CACHE_TTL
+    ) {
+        return listingsCache.items;
+    }
+
+    if (listingsCache.pendingPromise) {
+        return listingsCache.pendingPromise;
+    }
+
+    listingsCache.pendingPromise = (async () => {
+        try {
+            const { ok, data: rows } = await requestJson('/listings?campus=all&priceSort=none&search=');
+            if (!ok || !Array.isArray(rows)) {
+                return listingsCache.items || [];
+            }
+            const formatted = rows.map(formatListing);
+            listingsCache.items = formatted;
+            listingsCache.fetchedAt = Date.now();
+            return formatted;
+        } finally {
+            listingsCache.pendingPromise = null;
+        }
+    })();
+
+    return listingsCache.pendingPromise;
+}
+
+export const fetchListings = async (
+    campus = 'all',
+    priceSort = 'none',
+    search = '',
+    forceRefresh = false
+) => {
+    try {
+        const master = await getMasterListings(forceRefresh);
+        let list = master.map((item) => ({
+            ...item,
+            isScrapped: isListingScrappedByUser(item.id),
+        }));
+
+        if (campus === 'gajwa' || campus === 'chilam') {
+            list = list.filter((item) => item.campus && item.campus.trim() === campus);
+        }
+
+        if (search && search.trim() !== '') {
+            const keywords = search.trim().toLowerCase().split(/\s+/);
+            list = list.filter((item) =>
+                keywords.every((kw) => item._searchTarget.includes(kw))
+            );
+        }
+
+        if (priceSort === 'desc') {
+            list.sort(
+                (a, b) =>
+                    Number(b.monthly_rent) - Number(a.monthly_rent) ||
+                    Number(b.deposit) - Number(a.deposit)
+            );
+        } else if (priceSort === 'asc') {
+            list.sort(
+                (a, b) =>
+                    Number(a.monthly_rent) - Number(b.monthly_rent) ||
+                    Number(a.deposit) - Number(b.deposit)
+            );
+        } else {
+            // 최신순(DESC) 정렬
+            list.sort((a, b) => b._createdMs - a._createdMs || Number(b.id) - Number(a.id));
+        }
+
+        return list;
+    } catch (error) {
+        console.error('매물 목록 조회 실패:', error);
+        return [];
+    }
+};
+
+export const listingDetail = async (id) => {
+    const targetId = Array.isArray(id) ? id[0] : id;
+    const { ok, data: row } = await requestJson(`/listings/${targetId}`);
+    if (!ok || !row) throw new Error('매물 상세 조회 실패');
+
+    return {
+        ...formatListing(row),
+        comments: [],
+    };
+};
+
+const formatBuildingTitle = (buildingName, buildingAddress) => {
+    const name =
+        buildingName && String(buildingName).trim() && String(buildingName).trim() !== '일반원룸'
+            ? String(buildingName).trim()
+            : '일반 원룸';
+    const addr = buildingAddress ? String(buildingAddress).trim() : '';
+    if (name && addr) return `${name}(${addr})`;
+    return name || addr || '주소 정보 없음';
+};
+
+export const fetchBuildingReviews = async (buildingKey) => {
+    try {
+        const { ok, data } = await requestJson(
+            `/reviews?building_key=${encodeURIComponent(buildingKey)}`
+        );
+        if (!ok || !data) throw new Error('리뷰 조회 실패');
+
+        const reviews = Array.isArray(data.reviews)
+            ? data.reviews.map((row) => ({
+                  ...row,
+                  displayPlace: formatBuildingTitle(row.building_name, row.building_address),
+                  author: row.nickname ? String(row.nickname).trim() : '탈퇴한 회원',
+                  images: parseimageURL(row.image_path),
+                  createdAt: formatTime(row.created_at),
+                  rating: Math.min(5, Math.max(1, Number(row.rating) || 1)),
+                  like_count: Number(row.like_count) || 0,
+              }))
+            : [];
+
+        return {
+            avgRating: Number(data.avg_rating) || 0,
+            reviewCount: Number(data.review_count) || 0,
+            reviews,
+        };
+    } catch (error) {
+        console.error('건물 리뷰 목록 조회 실패:', error);
+        return { avgRating: 0, reviewCount: 0, reviews: [] };
+    }
+};
+
+export const toggleReviewLike = async (reviewId, userId) => {
+    const finalUserId = getActiveUserId(userId);
+    const { ok, data } = await requestJson(`/reviews/${reviewId}/like`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+    if (!ok) throw new Error((data && data.error) || '리뷰 좋아요 실패');
+    return data;
+};
+
+export const checkReviewPermission = async (targetAddress, userId) => {
+    const finalUserId = getActiveUserId(userId);
+    if (!finalUserId) {
+        return { canWrite: false, message: '로그인이 필요한 기능입니다.' };
+    }
+    try {
+        const query = `user_id=${encodeURIComponent(finalUserId)}&target_address=${encodeURIComponent(
+            targetAddress || ''
+        )}`;
+        const { ok, data } = await requestJson(`/reviews/check-permission?${query}`);
+        if (!ok || !data) {
+            return { canWrite: false, message: '계약서 정보를 확인할 수 없습니다.' };
+        }
+        return data;
+    } catch (err) {
+        console.error('리뷰 권한 확인 실패 : ', err);
+        return { canWrite: false, message: '계약서 정보를 확인할 수 없습니다.' };
+    }
+};
+
+export const createBuildingReview = async ({
+    building_key,
+    building_name = '일반 원룸',
+    building_address,
+    target_address,
+    user_id,
+    rating,
+    content,
+    images = [],
+}) => {
+    const finalUserId = getActiveUserId(userIdOrActive(user_id));
+    const uri_list = Array.isArray(images)
+        ? images
+              .slice(0, 5)
+              .map((img) => (typeof img === 'string' ? img : img && img.uri))
+              .filter(Boolean)
+        : [];
+    const imagePath_JSON = uri_list.length > 0 ? JSON.stringify(uri_list) : null;
+
+    const { ok, data } = await requestJson('/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            building_key,
+            building_name: building_name || '일반 원룸',
+            building_address,
+            target_address: target_address || building_address,
+            user_id: finalUserId,
+            rating: Number(rating),
+            content: content.trim(),
+            image_path: imagePath_JSON,
+        }),
+    });
+
+    if (!ok) {
+        throw new Error((data && data.error) || '리뷰 작성 실패');
+    }
+    return data;
+};
+
+function userIdOrActive(userId) {
+    return userId !== undefined ? userId : null;
+}
+
+export const loginUser = async ({ email, password }) => {
+    const { ok, data } = await requestJson('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+    });
+    if (!ok) {
+        throw new Error((data && data.error) || '로그인에 실패했습니다.');
+    }
+    setApiAuthUser(data.user);
+    return data.user;
+};
+
+export const signupUser = async ({ email, password, nickname, campus }) => {
+    const { ok, data } = await requestJson('/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, nickname, campus }),
+    });
+    if (!ok) {
+        throw new Error((data && data.error) || '회원가입에 실패했습니다.');
+    }
+    setApiAuthUser(data.user);
+    return data.user;
+};

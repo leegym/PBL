@@ -7,6 +7,7 @@ import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api, dday, shortTime, ymd } from "../constants/api";
 import { color, s } from "../constants/styles";
+import { useAuth } from "../context/AuthContext";
 
 const days = ["월", "화", "수", "목", "금", "토", "일"];
 
@@ -81,12 +82,15 @@ function calendarDays(base, mode) {
 }
 
 export default function Life() {
+  const { user, isLoggedIn, requireAuth } = useAuth();
+
   const [todos, setTodos] = useState([]); // 루틴 전체
   const [todayList, setTodayList] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [recycle, setRecycle] = useState([]);
-  const dong = DONG;
+  const dong = user && user.campus === "chilam" ? "칠암동" : "가좌동";
   const [error, setError] = useState("");
+  
 
   // 달력 상태
   const [base, setBase] = useState(new Date());
@@ -95,6 +99,16 @@ export default function Life() {
 
   async function load() {
     try {
+      setRecycle(await api("/api/recycle/today?dong=" + encodeURIComponent(dong)));
+
+      // 개인 루틴·알림은 로그인 회원일 때만 조회
+      if (!isLoggedIn) {
+        setTodos([]);
+        setTodayList([]);
+        setSchedules([]);
+        setError("");
+        return;
+      }
       setTodos(await api("/api/todos"));
       setTodayList(await api("/api/todos/today"));
       setSchedules(await api("/api/schedules"));
