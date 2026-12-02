@@ -265,7 +265,7 @@ def rerank(term: dict, candidates: list[dict]) -> list[dict]:
             "response_json_schema": schema
         }
     )
-    print_usage(f"리랭커 {term['target_id']} (후보 {len(candidates)}개)", response)
+    print_usage(f"{term['target_id']} 후보 조문 {len(candidates)}개 관련도 채점", response, RERANK_MODEL)
 
     # 상한에 걸려 응답이 잘린 경우 (이어서 파싱 실패 → 완성된 항목만 사용)
     if response.candidates and str(response.candidates[0].finish_reason).endswith("MAX_TOKENS"):

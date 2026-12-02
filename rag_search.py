@@ -55,6 +55,13 @@ psycopg_db = {
 # 모델 설정
 QUERY_MODEL = "gemini-3.8-flash"   # 검색 질의(legal_query) 생성 모델
 
+# 모델별 단가: 100만 토큰당 (입력, 출력) 달러. 출력 단가는 생각 토큰 포함
+# gemini-3.8-flash는 2026-12-31까지의 출시 할인가 (2027년부터 2배: 1.50 / 7.50)
+MODEL_PRICES = {
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gemini-3.8-flash": (0.75, 3.75),
+}
+
 # 검색 설정
 MAX_RERANK_CANDIDATES = 60   # 리랭커로 넘길 후보 조문 최대 수
 
@@ -94,19 +101,38 @@ LEGAL_QUERY_PROMPT = """아래 월세 계약서 특약들 각각에 대해, 그 
 """
 
 
-# 토큰 사용량 출력
-def print_usage(label: str, response):
-    usage = response.usage_metadata
+# 이번 실행에서 쓴 LLM 비용(달러) 누적 (임베딩 제외)
+_usage_cost = 0.0
+_warned_models = set()
 
-    if usage is None:
-        print(f"[토큰] {label}: 사용량 정보 없음")
+
+def reset_usage_cost():
+    global _usage_cost
+    _usage_cost = 0.0
+
+
+def get_usage_cost() -> float:
+    return _usage_cost
+
+
+# LLM 요청 내용을 한 줄로 출력하고, 토큰 수는 비용으로 바꿔 누적
+def print_usage(label: str, response, model: str):
+    global _usage_cost
+
+    print(f"LLM 요청: {label}")
+
+    usage = response.usage_metadata
+    prices = MODEL_PRICES.get(model)
+
+    if usage is None or prices is None:
+        if model not in _warned_models:
+            _warned_models.add(model)
+            print(f"[경고] 비용 계산 불가, 0으로 계산 ({model}: {'사용량 정보 없음' if usage is None else '단가 없음'})")
         return
 
-    thoughts = f" (생각 {usage.thoughts_token_count})" if usage.thoughts_token_count else ""
-    print(
-        f"[토큰] {label}: 입력 {usage.prompt_token_count} / "
-        f"출력 {usage.candidates_token_count}{thoughts}"
-    )
+    input_price, output_price = prices
+    output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+    _usage_cost += ((usage.prompt_token_count or 0) * input_price + output_tokens * output_price) / 1_000_000
 
 
 # content 맨 앞의 머리말만 제거
@@ -146,7 +172,7 @@ def generate_legal_queries(targets: list[dict]) -> dict[str, str]:
                     "response_json_schema": LegalQueryResult.model_json_schema()
                 }
             )
-            print_usage("검색 질의 생성", response)
+            print_usage(f"특약 {len(targets)}개 검색 문장 생성", response, QUERY_MODEL)
 
             result = LegalQueryResult.model_validate_json(response.text)
             break
@@ -198,7 +224,6 @@ def get_embeddings(texts: list[str]):
         contents=texts,
         config=types.EmbedContentConfig(output_dimensionality=1024)
     )
-    time.sleep(0.7)
 
     return [embedding.values for embedding in response.embeddings]
 
