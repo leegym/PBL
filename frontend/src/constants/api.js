@@ -9,7 +9,9 @@ function serverAddress() {
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];
-    return `http://${pcIp}:8080`;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(pcIp)) {
+      return `http://${pcIp}:8080`;
+    }
   }
 
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();

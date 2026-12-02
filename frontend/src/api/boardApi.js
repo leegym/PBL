@@ -2,19 +2,24 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 function getBoardServerOrigin() {
-  // 1. Expo Go 개발 모드일 때만 PC 로컬 와이파이 IP 사용
+  if (Platform.OS === 'web') {
+    return 'http://localhost:8080';
+  }
+
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];
-    return `http://${pcIp}:8080`;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(pcIp)) {
+      return `http://${pcIp}:8080`;
+    }
   }
 
-  // 2. 빌드된 .apk 앱일 때: EAS 환경변수 우선, 없으면 고정 ngrok HTTPS 주소 사용
-  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (envUrl) {
-    return envUrl.replace(/\/+$/, '');
-  }
-  return 'https://repose-scarecrow-matrix.ngrok-free.dev';
+  const envUrl = (
+    process.env.EXPO_PUBLIC_API_URL ||
+    'https://repose-scarecrow-matrix.ngrok-free.dev'
+  ).trim().replace(/\/+$/, '');
+
+  return envUrl.replace(/\/api$/, '');
 }
 
 const SERVER_ORIGIN = getBoardServerOrigin();

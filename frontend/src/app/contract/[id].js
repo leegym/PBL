@@ -82,12 +82,6 @@ export default function ContractScreen() {
           <View>
             <Text style={{ fontSize: 12, color: color.gray }}>계약서 · {contract.page_count || 0}쪽</Text>
 
-            <TouchableOpacity style={[s.box, s.row, { justifyContent: "center", paddingVertical: 10, marginTop: 12 }]} onPress={openOriginal}>
-              <Ionicons name="open-outline" size={16} color={color.text} style={{ marginRight: 6 }} />
-              <Text style={{ fontSize: 14, color: color.text }}>원본 파일 열기 (크게 보기)</Text>
-            </TouchableOpacity>
-
-            {/* 미리보기 */}
             <Text style={[s.sectionTitle, { marginTop: 24, marginBottom: 10 }]}>미리보기</Text>
             {Number(contract.page_count) > 0 ? <DocPages id={contract.id} count={Number(contract.page_count)} /> : null}
           </View>
