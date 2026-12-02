@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from judgeRules import judge_clause
-from explainer import analyze_clauses, print_results, load_json, SAMPLE_DIR
+from explainer import analyze_clauses, print_results, load_json
 from rag_search import reset_usage_cost, get_usage_cost
 
 JUDGE_WORKERS = 5   # 규칙표 판정(양식 값 추출 LLM)을 동시에 돌릴 특약 수
+TARGETS_PATH = Path(__file__).resolve().parent / "targets.json"   # 특약 파싱 결과 샘플 (pipeline.py와 같은 폴더)
 
 
 # =====================================================================
@@ -49,7 +51,7 @@ def run(targets: list[dict]) -> list[dict]:
 if __name__ == "__main__":
 
     # 특약 파싱 결과 샘플 (팀원에게 넘겨받는 형식)
-    targets = load_json(SAMPLE_DIR / "targets.json")
+    targets = load_json(TARGETS_PATH)
     clause_by_id = {t["target_id"]: t["clause_text"] for t in targets}
     reset_usage_cost()
 
