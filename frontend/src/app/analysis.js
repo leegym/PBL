@@ -48,6 +48,12 @@ export default function AnalysisList() {
         ) : null}
 
         <View style={s.grid}>
+          {/* 추가 카드 */}
+          <TouchableOpacity style={s.card} onPress={goUpload}>
+            <View style={[s.thumb, { borderStyle: "dashed", borderColor: "#ccc" }]}>
+              <Text style={{ fontSize: 40, color: "#bbb" }}>＋</Text>
+            </View>
+          </TouchableOpacity>
           {contracts.map(function (item) {
             return (
               <TouchableOpacity key={item.id} style={s.card} onPress={function () { router.push("/contract/" + item.id); }}>
@@ -60,18 +66,11 @@ export default function AnalysisList() {
               </TouchableOpacity>
             );
           })}
-
-          {/* 추가 카드 */}
-          <TouchableOpacity style={s.card} onPress={goUpload}>
-            <View style={[s.thumb, { borderStyle: "dashed", borderColor: "#ccc" }]}>
-              <Text style={{ fontSize: 40, color: "#bbb" }}>＋</Text>
-            </View>
-          </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={[s.button, { marginTop: 10 }]} onPress={goUpload}>
+        {/* <TouchableOpacity style={[s.button, { marginTop: 10 }]} onPress={goUpload}>
           <Text style={s.buttonText}>＋ 계약서 올리기</Text>
-        </TouchableOpacity>
+        </TouchableOpacity> */}
       </ScrollView>
 
       <BottomBar />
