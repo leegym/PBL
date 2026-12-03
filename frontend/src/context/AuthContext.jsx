@@ -1,77 +1,93 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Alert } from 'react-native';
-import { useRouter } from 'expo-router';
-import { setApiAuthUser } from '../api/boardApi';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCommonUserId } from '../constants/api';
 
 const AuthContext = createContext(null);
 
+const USER_STORAGE_KEY = '@eta_auth_user';
+const GUEST_STORAGE_KEY = '@eta_auth_guest';
+
 export function AuthProvider({ children }) {
-  const router = useRouter();
-  const [user, setUserState] = useState(null);
+  const [user, setUser] = useState(null);
   const [isGuest, setIsGuest] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
 
-  const syncBothApis = (userData) => {
-    setApiAuthUser(userData);
-    setCommonUserId(userData && userData.id ? userData.id : '');
-  };
-
-  const setUser = (updater) => {
-    setUserState((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      syncBothApis(next);
-      return next;
-    });
-  };
-
+  // 앱 실행 시 저장된 세션 자동 복원
   useEffect(() => {
-    syncBothApis(user);
-  }, [user]);
+    async function restoreSession() {
+      try {
+        const savedUser = await AsyncStorage.getItem(USER_STORAGE_KEY);
+        const savedGuest = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
 
-  const loginSuccess = (userData) => {
-    syncBothApis(userData);
-    setUserState(userData);
+        if (savedUser) {
+          const parsed = JSON.parse(savedUser);
+          const actualUser = parsed?.user || parsed;
+          setUser(actualUser);
+          setIsGuest(false);
+          setCommonUserId(actualUser?.id);
+        } else if (savedGuest === 'true') {
+          setUser(null);
+          setIsGuest(true);
+          setCommonUserId('');
+        }
+      } catch (e) {
+        console.log('세션 복원 실패:', e);
+      } finally {
+        setAuthReady(true);
+      }
+    }
+
+    restoreSession();
+  }, []);
+
+  const loginSuccess = async (userData) => {
+    const actualUser = userData?.user || userData;
+    setUser(actualUser);
     setIsGuest(false);
+    setCommonUserId(actualUser?.id);
+    try {
+      await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(userData));
+      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+    } catch (e) {
+      console.log('세션 저장 실패:', e);
+    }
   };
 
-  const continueAsGuest = () => {
-    syncBothApis(null);
-    setUserState(null);
+  const continueAsGuest = async () => {
+    setUser(null);
     setIsGuest(true);
+    setCommonUserId('');
+    try {
+      await AsyncStorage.setItem(GUEST_STORAGE_KEY, 'true');
+      await AsyncStorage.removeItem(USER_STORAGE_KEY);
+    } catch (e) {
+      console.log('게스트 저장 실패:', e);
+    }
   };
 
-  const logout = () => {
-    syncBothApis(null);
-    setUserState(null);
+  const logout = async () => {
+    setUser(null);
     setIsGuest(false);
-    router.replace('/login');
+    setCommonUserId('');
+    try {
+      await AsyncStorage.multiRemove([USER_STORAGE_KEY, GUEST_STORAGE_KEY]);
+    } catch (e) {
+      console.log('세션 삭제 실패:', e);
+    }
   };
 
-  const requireAuth = (featureName) => {
-    if (user && user.id) return true;
-
-    const msg = featureName
-      ? `${featureName} 기능은 로그인 후 이용할 수 있습니다.`
-      : '게스트 모드에서는 제한된 기능입니다. 로그인하시겠습니까?';
-
-    Alert.alert('로그인 필요', msg, [
-      { text: '취소', style: 'cancel' },
-      { text: '로그인하기', onPress: () => router.push('/login') },
-    ]);
-    return false;
-  };
+  const isLoggedIn = Boolean(user);
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        setUser,
+        isLoggedIn,
         isGuest,
-        isLoggedIn: Boolean(user && user.id),
+        authReady,
         loginSuccess,
         continueAsGuest,
         logout,
-        requireAuth,
       }}
     >
       {children}
@@ -79,10 +95,6 @@ export function AuthProvider({ children }) {
   );
 }
 
-export const useAuth = () => {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth는 AuthProvider 내부에서 사용해야 합니다.');
-  }
-  return ctx;
-};
+export function useAuth() {
+  return useContext(AuthContext);
+}

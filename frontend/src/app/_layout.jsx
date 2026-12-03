@@ -13,19 +13,23 @@ if (Text.defaultProps == null) Text.defaultProps = {};
 Text.defaultProps.includeFontPadding = false;
 
 function RootNavigator() {
-  const { isLoggedIn, isGuest, user } = useAuth();
+  const { isLoggedIn, isGuest, user, authReady = true} = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
   // 1. 비로그인·비게스트 상태면 로그인 화면으로 이동
   useEffect(() => {
+    if(!authReady){ return; }
+
     const currentRoute = segments[0];
     const inAuthScreen = currentRoute === "login" || currentRoute === "signup";
 
     if (!isLoggedIn && !isGuest && !inAuthScreen) {
       router.replace("/login");
+    }else if ((isLoggedIn || isGuest) && inAuthScreen){
+      router.replace("/");
     }
-  }, [isLoggedIn, isGuest, segments]);
+  }, [authReady, isLoggedIn, isGuest, segments]);
 
   // 2. 실제 로그인한 회원일 때만 생활 알림 동기화 (30초 폴링은 웹에서만 실행)
   useEffect(() => {
@@ -57,6 +61,10 @@ function RootNavigator() {
     return () => clearInterval(timer);
   }, [isLoggedIn, user?.id]);
 
+  if(!authReady){
+    return null;
+  }
+  
   return (
     <>
       <StatusBar style="dark" />
