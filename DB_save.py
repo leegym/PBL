@@ -6,8 +6,11 @@ from psycopg2.extras import execute_values
 import re
 from google import genai
 from google.genai import types
+from dotenv import load_dotenv
 
-client = genai.Client()
+
+load_dotenv()
+client = genai.Client(api_key= os.getenv("GEMINI_API_KEY"))
 
 # # 임베딩 생성 함수
 def get_embedding(text: str):
@@ -17,6 +20,7 @@ def get_embedding(text: str):
         config=types.EmbedContentConfig(output_dimensionality=1024)
     )
     return response.embeddings[0].values
+
 
 # 문자열, 리스트, 중첩 리스트에서 순수 텍스트만 뽑아 하나로 합치는 함수
 def extract_clean_text(content) -> str:
@@ -41,13 +45,14 @@ law_name = law.split()[0]
 law_type = law.split()[1].split(".")[0]
 
 
-# DB 연결 (환경에 맞게 수정)
+# DB 연결
 try:
     conn = psycopg2.connect(
-        host="localhost",
-        database="LAW",
-        user="postgres",
-        password=""
+        host=os.getenv("host"),
+        port = os.getenv("port"),
+        database= os.getenv("database"),
+        user=os.getenv("user"),
+        password= os.getenv("password")
     )
     cursor = conn.cursor()
     print("연결됨")
