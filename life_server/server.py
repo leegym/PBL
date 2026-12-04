@@ -315,19 +315,18 @@ def get_contracts():
     return send(result)
 
 
-# 계약서 업로드
-@app.route("/api/contracts", methods=["POST"])
-def add_contract():
+# 올린 PDF 저장 (검사 + 공용 저장소) → (정보, 에러응답)
+def save_pdf():
     file = request.files.get("file")
     if file is None or file.filename == "":
-        return send({"error": "파일이 없어요"}, 400)
+        return None, send({"error": "파일이 없어요"}, 400)
 
     # 원래 이름
     file_name = request.form.get("name") or file.filename
 
     # PDF만
     if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
-        return send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
+        return None, send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
 
     # 고유 이름
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
@@ -348,7 +347,7 @@ def add_contract():
         problem = "PDF 파일을 읽을 수 없어요"
     if problem:
         remove_file(path)
-        return send({"error": problem}, 400)
+        return None, send({"error": problem}, 400)
 
     # 공용 저장소에 올림 (이 PC 파일은 캐시로 남김)
     if USE_STORAGE:
@@ -356,22 +355,54 @@ def add_contract():
             upload_to_storage(path)
         except Exception as e:
             remove_file(path)
-            return send({"error": str(e)}, 502)
+            return None, send({"error": str(e)}, 502)
+
+    return {"file_name": file_name, "file_path": file_path, "page_count": page_count}, None
+
+
+# 올린 PDF 지우기 (저장소 + 이 PC + 미리보기 그림)
+def remove_pdf(row):
+    if USE_STORAGE:
+        delete_from_storage(local_path(row))
+    remove_file(local_path(row))
+    # 미리보기 그림 전부 (페이지 수를 몰라도 지움)
+    pattern = os.path.join(glob.escape(PREVIEW_DIR), glob.escape(os.path.basename(row["file_path"])) + "_*.png")
+    for png in glob.glob(pattern):
+        remove_file(png)
+
+
+# PDF 한 쪽 그림 응답
+def page_image(row, page):
+    png = preview_path(row, page)
+    if not os.path.exists(png):
+        # 캐시 생성
+        with pymupdf.open(full_path(row)) as pdf:
+            if page < 1 or page > pdf.page_count:
+                return send({"error": "없는 페이지예요"}, 404)
+            temp = png + "." + uuid.uuid4().hex + ".tmp"
+            pdf[page - 1].get_pixmap(dpi=144).save(temp, output="png")
+        os.replace(temp, png)
+    return send_file(png, mimetype="image/png")
+
+
+# 계약서 업로드
+@app.route("/api/contracts", methods=["POST"])
+def add_contract():
+    saved, error_res = save_pdf()
+    if error_res:
+        return error_res
 
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as c:
             c.execute(
                 "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-                (get_user_id(), file_name, file_path),
+                (get_user_id(), saved["file_name"], saved["file_path"]),
             )
             row = c.fetchone()
     except Exception:
-        # DB 저장 실패하면 올린 파일도 정리
-        if USE_STORAGE:
-            delete_from_storage(path)
-        remove_file(path)
+        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
         raise
-    return send({"id": row["id"], "file_name": row["file_name"], "page_count": page_count}, 201)
+    return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
 
 
 # 계약서 조회
@@ -392,13 +423,7 @@ def delete_contract(contract_id):
 
     with conn.cursor() as c:
         c.execute("DELETE FROM contracts WHERE id = %s", (contract_id,))
-    if USE_STORAGE:
-        delete_from_storage(local_path(contract))
-    remove_file(local_path(contract))
-    # 미리보기 그림 전부 (페이지 수를 몰라도 지움)
-    pattern = os.path.join(glob.escape(PREVIEW_DIR), glob.escape(os.path.basename(contract["file_path"])) + "_*.png")
-    for png in glob.glob(pattern):
-        remove_file(png)
+    remove_pdf(contract)
     return send({"deleted": True})
 
 
@@ -408,17 +433,7 @@ def get_contract_page(contract_id, page):
     contract = find_contract(contract_id)
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-
-    png = preview_path(contract, page)
-    if not os.path.exists(png):
-        # 캐시 생성
-        with pymupdf.open(full_path(contract)) as pdf:
-            if page < 1 or page > pdf.page_count:
-                return send({"error": "없는 페이지예요"}, 404)
-            temp = png + "." + uuid.uuid4().hex + ".tmp"
-            pdf[page - 1].get_pixmap(dpi=144).save(temp, output="png")
-        os.replace(temp, png)
-    return send_file(png, mimetype="image/png")
+    return page_image(contract, page)
 
 
 # 원본 파일
@@ -428,6 +443,117 @@ def get_contract_file(contract_id):
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
     return send_file(full_path(contract), mimetype="application/pdf", download_name=contract["file_name"])
+
+
+# [등기부]
+
+# 등기부 찾기
+def find_registry(registry_id):
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT * FROM registries WHERE id = %s AND user_id = %s", (registry_id, get_user_id()))
+        return c.fetchone()
+
+
+# 연결할 계약서 번호 (내 계약서일 때만, 아니면 None)
+def my_contract_id(value):
+    if value is None or value == "":
+        return None
+    try:
+        contract = find_contract(int(value))
+    except (TypeError, ValueError):
+        return None
+    if contract is None:
+        return None
+    return contract["id"]
+
+
+def registry_info(row, page_count):
+    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count}
+
+
+# 등기부 목록 (최신순)
+@app.route("/api/registries", methods=["GET"])
+def get_registries():
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT id, contract_id, file_name, file_path FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        rows = c.fetchall()
+
+    result = []
+    for row in rows:
+        try:
+            page_count = count_pages(row)
+        except Exception:
+            page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
+        result.append(registry_info(row, page_count))
+    return send(result)
+
+
+# 등기부 업로드 (contract_id를 같이 보내면 그 계약서와 연결)
+@app.route("/api/registries", methods=["POST"])
+def add_registry():
+    saved, error_res = save_pdf()
+    if error_res:
+        return error_res
+
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute(
+                "INSERT INTO registries (user_id, contract_id, file_name, file_path) VALUES (%s, %s, %s, %s) RETURNING id, contract_id, file_name",
+                (get_user_id(), my_contract_id(request.form.get("contract_id")), saved["file_name"], saved["file_path"]),
+            )
+            row = c.fetchone()
+    except Exception:
+        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
+        raise
+    return send(registry_info(row, saved["page_count"]), 201)
+
+
+# 등기부 조회
+@app.route("/api/registries/<int:registry_id>", methods=["GET"])
+def get_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+    return send(registry_info(registry, count_pages(registry)))
+
+
+# 등기부 ↔ 계약서 연결 (body: {"contract_id": 번호 또는 null})
+@app.route("/api/registries/<int:registry_id>/contract", methods=["POST"])
+def link_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+
+    value = (request.get_json(silent=True) or {}).get("contract_id")
+    contract_id = my_contract_id(value)
+    if value not in (None, "") and contract_id is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    with conn.cursor() as c:
+        c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
+    return send({"id": registry_id, "contract_id": contract_id})
+
+
+# 등기부 삭제
+@app.route("/api/registries/<int:registry_id>", methods=["DELETE"])
+def delete_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"deleted": False})
+
+    with conn.cursor() as c:
+        c.execute("DELETE FROM registries WHERE id = %s", (registry_id,))
+    remove_pdf(registry)
+    return send({"deleted": True})
+
+
+# 등기부 페이지 그림
+@app.route("/api/registries/<int:registry_id>/pages/<int:page>", methods=["GET"])
+def get_registry_page(registry_id, page):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+    return page_image(registry, page)
 
 
 # 용량 초과
