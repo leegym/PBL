@@ -302,7 +302,7 @@ def remove_file(path):
 @app.route("/api/contracts", methods=["GET"])
 def get_contracts():
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, file_name, file_path FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        c.execute("SELECT id, file_name, file_path, status FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
         rows = c.fetchall()
 
     result = []
@@ -311,7 +311,7 @@ def get_contracts():
             page_count = count_pages(row)
         except Exception:
             page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
-        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": page_count})
+        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": page_count, "status": row["status"]})
     return send(result)
 
 
@@ -411,7 +411,64 @@ def get_contract(contract_id):
     contract = find_contract(contract_id)
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract)})
+    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract), "status": contract["status"]})
+
+
+# [계약서 분석]
+# 분석 흐름 (AI 분석 코드 연결 지점)
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꿈
+#   2) AI 분석 코드가 status='processing'인 계약서를 분석해서
+#      contract_findings에 특약별 결과를 넣고, contracts.overall_level과 status='completed'로 바꿈
+#      (실패하면 status='failed')
+#   3) 앱은 아래 /analysis로 결과를 읽어서 보여줌
+
+# 분석 요청
+@app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
+def analyze_contract(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    status = contract["status"]
+    if status in ("pending", "failed"):  # 처음 요청 또는 실패 후 다시 요청
+        status = "processing"
+        with conn.cursor() as c:
+            c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
+    return send({"id": contract_id, "status": status})
+
+
+# 분석 결과
+@app.route("/api/contracts/<int:contract_id>/analysis", methods=["GET"])
+def get_contract_analysis(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "SELECT id, order_no, clause_no, level, title, body, fix_suggestion, target_clause, evidence "
+            "FROM contract_findings WHERE contract_id = %s ORDER BY order_no",
+            (contract_id,),
+        )
+        findings = c.fetchall()
+
+    counts = {"risk": 0, "caution": 0, "normal": 0}
+    for f in findings:
+        counts[f["level"]] += 1
+
+    # 종합 위험도 (없으면 특약 중 가장 높은 등급)
+    overall = contract["overall_level"]
+    if overall is None and findings:
+        overall = "risk" if counts["risk"] else ("caution" if counts["caution"] else "normal")
+
+    return send({
+        "id": contract_id,
+        "file_name": contract["file_name"],
+        "status": contract["status"],
+        "overall_level": overall,
+        "counts": counts,
+        "findings": findings,
+    })
 
 
 # 계약서 삭제
