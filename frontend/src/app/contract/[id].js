@@ -1,11 +1,12 @@
 // 계약서 보기
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Alert, Linking, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { DocPages, Header, Text } from "../../components/ui";
 import { api, fileUrl } from "../../constants/api";
+import { isAnalyzing } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
 export default function ContractScreen() {
@@ -15,7 +16,8 @@ export default function ContractScreen() {
   const [contract, setContract] = useState(null);
   const [error, setError] = useState("");
 
-  useEffect(function () {
+  // 보일 때마다 갱신 (분석 상태가 바뀌었을 수 있음)
+  useFocusEffect(useCallback(function () {
     if (!id) return;
     async function load() {
       try {
@@ -28,7 +30,7 @@ export default function ContractScreen() {
       }
     }
     load();
-  }, [id]);
+  }, [id]));
 
   function remove() {
     Alert.alert("계약서를 삭제할까요?", contract.file_name, [
@@ -61,19 +63,43 @@ export default function ContractScreen() {
     }
   }
 
-  // 삭제 버튼
-  let deleteButton = null;
+  // 분석하기 → 분석 결과 화면
+  async function analyze() {
+    try {
+      if (contract.status === "pending" || contract.status === "failed") {
+        const res = await api("/api/contracts/" + id + "/analyze", "POST");
+        setContract(Object.assign({}, contract, { status: res.status }));
+      }
+      router.push("/analysis-result/" + id);
+    } catch (e) {
+      Alert.alert("분석 요청 실패", e.message);
+    }
+  }
+
+  // 오른쪽 위 버튼 (분석하기 + 삭제)
+  let headerButtons = null;
   if (contract) {
-    deleteButton = (
-      <TouchableOpacity onPress={remove} style={{ padding: 4 }}>
-        <Ionicons name="trash-outline" size={21} color={color.text} />
-      </TouchableOpacity>
+    let label = "분석하기";
+    if (isAnalyzing(contract.status)) {
+      label = "분석 중";
+    } else if (contract.status === "completed") {
+      label = "분석 결과";
+    }
+    headerButtons = (
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <TouchableOpacity onPress={analyze} style={{ backgroundColor: color.main, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, marginRight: 8 }}>
+          <Text style={{ fontSize: 12, fontWeight: "bold", color: "#fff" }}>{label}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={remove} style={{ padding: 4 }}>
+          <Ionicons name="trash-outline" size={21} color={color.text} />
+        </TouchableOpacity>
+      </View>
     );
   }
 
   return (
     <SafeAreaView style={s.page} edges={["top", "bottom"]}>
-      <Header back title={contract ? contract.file_name : "계약서"} right={deleteButton} />
+      <Header back title={contract ? contract.file_name : "계약서"} right={headerButtons} />
 
       <ScrollView contentContainerStyle={s.content}>
         {error !== "" ? <Text style={{ color: color.red }}>{error}</Text> : null}
