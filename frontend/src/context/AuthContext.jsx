@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCommonUserId } from '../constants/api';
 
@@ -78,16 +79,34 @@ export function AuthProvider({ children }) {
 
   const isLoggedIn = Boolean(user);
 
+  // 로그인이 필요한 기능 막기: 로그인했으면 true, 아니면 안내창 띄우고 false
+  const requireAuth = (featureName) => {
+    if (user && user.id) return true;
+
+    const msg = featureName
+      ? `${featureName} 기능은 로그인 후 이용할 수 있습니다.`
+      : '게스트 모드에서는 제한된 기능입니다. 로그인하시겠습니까?';
+
+    Alert.alert('로그인 필요', msg, [
+      { text: '취소', style: 'cancel' },
+      // 게스트 상태를 풀면 _layout이 로그인 화면으로 보냄
+      { text: '로그인하기', onPress: () => { logout(); } },
+    ]);
+    return false;
+  };
+
   return (
     <AuthContext.Provider
       value={{
         user,
+        setUser,
         isLoggedIn,
         isGuest,
         authReady,
         loginSuccess,
         continueAsGuest,
         logout,
+        requireAuth,
       }}
     >
       {children}
