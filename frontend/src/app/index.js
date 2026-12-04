@@ -16,7 +16,7 @@ const FAVORITE_COUNT = 2;
 // 메뉴 4칸
 const menus = [
   { icon: "document-text-outline", name: "계약서\n분석", go: "/analysis" },
-  { icon: "search-outline", name: "등기부\n분석", go: "/analysis" },
+  { icon: "search-outline", name: "등기부\n분석", go: "/registry" },
   { icon: "home-outline", name: "매물\n게시판", go: "/listings" },
   { icon: "trending-up-outline", name: "실거래가\n분석", go: "/community" },
 ];
@@ -26,7 +26,8 @@ const menuGroups = [
   {
     title: "분석",
     items: [
-      { icon: "document-text-outline", name: "계약서·등기부 분석", go: "/analysis" },
+      { icon: "document-text-outline", name: "계약서 분석", go: "/analysis" },
+      { icon: "search-outline", name: "등기부 분석", go: "/registry" },
       { icon: "cloud-upload-outline", name: "파일 올리기", go: "/upload" },
     ],
   },
