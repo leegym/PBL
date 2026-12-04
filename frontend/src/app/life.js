@@ -1,7 +1,7 @@
 // 생활 관리
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useCallback, useState } from "react";
-import { ScrollView, TouchableOpacity, View } from "react-native";
+import { Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
@@ -140,6 +140,27 @@ export default function Life() {
       setBase(now);
     }
     setMode(next);
+  }
+
+  // 루틴 완료 토글 (서버가 오늘만 지원)
+  async function checkRoutine(id) {
+    if (!requireAuth("루틴 관리")) return;
+    // 누르자마자 화면에 반영
+    setTodayList(function (list) {
+      return list.map(function (item) { return item.id === id ? { ...item, done: !item.done } : item; });
+    });
+    try {
+      const res = await api("/api/todos/" + id + "/check", "POST");
+      // 서버 결과로 맞춤
+      setTodayList(function (list) {
+        return list.map(function (item) { return item.id === id ? { ...item, done: res.done } : item; });
+      });
+    } catch (e) {
+      Alert.alert("체크 실패", e.message);
+      try {
+        setTodayList(await api("/api/todos/today")); // 원래대로
+      } catch (e2) {}
+    }
   }
 
   // 요약 값
@@ -321,18 +342,27 @@ export default function Life() {
           ) : null}
 
           {pickRoutines.map(function (item) {
-            const done = item.done === true; // 오늘만
-            let mark = <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color.main, marginHorizontal: 6 }} />;
-            if (selected === todayKey) {
-              mark = <Ionicons name={done ? "checkmark-circle" : "ellipse-outline"} size={18} color={done ? color.main : "#ccc"} />;
-            }
-            return (
-              <View key={"r" + item.id} style={[s.row, { paddingVertical: 7 }]}>
-                {mark}
+            const isTodayPick = selected === todayKey; // 오늘만 체크 가능
+            const done = item.done === true;
+            const row = (
+              <>
+                {isTodayPick ? (
+                  <Ionicons name={done ? "checkmark-circle" : "ellipse-outline"} size={18} color={done ? color.main : "#ccc"} />
+                ) : (
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color.main, marginHorizontal: 6 }} />
+                )}
                 <Text style={[{ flex: 1, fontSize: 14, color: color.text, marginLeft: 8 }, done && { color: "#bbb", textDecorationLine: "line-through" }]}>{item.title}</Text>
                 {item.remind_time ? <Text style={{ fontSize: 12, color: color.gray }}>{shortTime(item.remind_time)}</Text> : null}
-              </View>
+              </>
             );
+            if (isTodayPick) {
+              return (
+                <TouchableOpacity key={"r" + item.id} style={[s.row, { paddingVertical: 7 }]} onPress={function () { checkRoutine(item.id); }}>
+                  {row}
+                </TouchableOpacity>
+              );
+            }
+            return <View key={"r" + item.id} style={[s.row, { paddingVertical: 7 }]}>{row}</View>;
           })}
 
           {pickSchedules.map(function (item) {

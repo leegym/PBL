@@ -1,7 +1,11 @@
 # 자취 서버
 import os
+import glob
 import json
 import uuid
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import date
 
 import psycopg2
@@ -25,6 +29,58 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 PREVIEW_DIR = os.path.join(UPLOAD_DIR, "previews")
 os.makedirs(PREVIEW_DIR, exist_ok=True)
+
+# 계약서 PDF 공용 저장소 (Supabase Storage)
+# .env에 SUPABASE_URL, SUPABASE_SECRET_KEY가 없으면 예전처럼 이 PC에만 저장
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+SUPABASE_SECRET_KEY = (os.getenv("SUPABASE_SECRET_KEY") or "").strip()
+BUCKET = os.getenv("SUPABASE_BUCKET") or "contracts"
+USE_STORAGE = bool(SUPABASE_URL and SUPABASE_SECRET_KEY)
+if not USE_STORAGE:
+    print("[알림] .env에 SUPABASE_URL / SUPABASE_SECRET_KEY가 없어서 계약서 PDF를 이 PC에만 저장해요")
+
+
+# 저장소 요청 → (상태코드, 응답)
+def storage(method, path, data=None, content_type=None):
+    headers = {"apikey": SUPABASE_SECRET_KEY}
+    if SUPABASE_SECRET_KEY.startswith("eyJ"):  # 예전 service_role 키는 Authorization도 필요
+        headers["Authorization"] = "Bearer " + SUPABASE_SECRET_KEY
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(SUPABASE_URL + "/storage/v1/" + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+# 저장소에 올리기 (이름은 uploads/ 뺀 파일 이름)
+def upload_to_storage(path):
+    with open(path, "rb") as f:
+        status, body = storage("POST", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)), f.read(), "application/pdf")
+    if status >= 300:
+        raise Exception("저장소에 올리지 못했어요 (" + str(status) + "): " + body.decode("utf-8", "replace")[:200])
+
+
+# 저장소에서 받기 → 성공 여부
+def download_from_storage(path):
+    status, body = storage("GET", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)))
+    if status != 200:
+        return False
+    temp = path + "." + uuid.uuid4().hex + ".tmp"
+    with open(temp, "wb") as f:
+        f.write(body)
+    os.replace(temp, path)
+    return True
+
+
+# 저장소에서 지우기
+def delete_from_storage(path):
+    body = json.dumps({"prefixes": [os.path.basename(path)]}).encode()
+    status, res = storage("DELETE", "object/" + BUCKET, body, "application/json")
+    if status >= 300:
+        print("저장소 삭제 실패:", status, res.decode("utf-8", "replace")[:200])
 
 
 # CORS 허용
@@ -213,8 +269,19 @@ def find_contract(contract_id):
         return c.fetchone()
 
 
-def full_path(contract):
+# 이 PC 안의 PDF 위치
+def local_path(contract):
     return os.path.join(BASE_DIR, contract["file_path"])
+
+
+# 읽을 PDF 위치 (이 PC에 없으면 저장소에서 받아 둠)
+def full_path(contract):
+    path = local_path(contract)
+    if not os.path.exists(path) and USE_STORAGE:
+        download_from_storage(path)
+    if not os.path.exists(path):
+        raise FileNotFoundError("PDF 파일을 찾을 수 없어요. 저장소가 생기기 전에 다른 PC에서 올린 계약서일 수 있어요")
+    return path
 
 
 def count_pages(contract):
@@ -240,7 +307,11 @@ def get_contracts():
 
     result = []
     for row in rows:
-        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": count_pages(row)})
+        try:
+            page_count = count_pages(row)
+        except Exception:
+            page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
+        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": page_count})
     return send(result)
 
 
@@ -279,12 +350,27 @@ def add_contract():
         remove_file(path)
         return send({"error": problem}, 400)
 
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute(
-            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-            (get_user_id(), file_name, file_path),
-        )
-        row = c.fetchone()
+    # 공용 저장소에 올림 (이 PC 파일은 캐시로 남김)
+    if USE_STORAGE:
+        try:
+            upload_to_storage(path)
+        except Exception as e:
+            remove_file(path)
+            return send({"error": str(e)}, 502)
+
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute(
+                "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+                (get_user_id(), file_name, file_path),
+            )
+            row = c.fetchone()
+    except Exception:
+        # DB 저장 실패하면 올린 파일도 정리
+        if USE_STORAGE:
+            delete_from_storage(path)
+        remove_file(path)
+        raise
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": page_count}, 201)
 
 
@@ -304,12 +390,15 @@ def delete_contract(contract_id):
     if contract is None:
         return send({"deleted": False})
 
-    page_count = count_pages(contract)
     with conn.cursor() as c:
         c.execute("DELETE FROM contracts WHERE id = %s", (contract_id,))
-    remove_file(full_path(contract))
-    for page in range(1, page_count + 1):
-        remove_file(preview_path(contract, page))
+    if USE_STORAGE:
+        delete_from_storage(local_path(contract))
+    remove_file(local_path(contract))
+    # 미리보기 그림 전부 (페이지 수를 몰라도 지움)
+    pattern = os.path.join(glob.escape(PREVIEW_DIR), glob.escape(os.path.basename(contract["file_path"])) + "_*.png")
+    for png in glob.glob(pattern):
+        remove_file(png)
     return send({"deleted": True})
 
 
