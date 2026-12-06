@@ -209,43 +209,26 @@ def get_alarms():
     return send(alarms)
 
 
-# [계약서·등기부]
-# 같은 API 모양을 쓰고, 주소의 kind 로 테이블을 나눔
-#   /api/contracts/...  → contracts 테이블
-#   /api/registries/... → registries 테이블
-KINDS = {
-    "contracts": {"table": "contracts", "label": "계약서"},
-    "registries": {"table": "registries", "label": "등기부"},
-}
-KIND_PATH = "/api/<any(contracts, registries):kind>"
+# [계약서]
 
-
-def table_of(kind):
-    return KINDS[kind]["table"]
-
-
-def label_of(kind):
-    return KINDS[kind]["label"]
-
-
-# 문서 찾기
-def find_doc(kind, doc_id):
+# 계약서 찾기
+def find_contract(contract_id):
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT * FROM " + table_of(kind) + " WHERE id = %s AND user_id = %s", (doc_id, get_user_id()))
+        c.execute("SELECT * FROM contracts WHERE id = %s AND user_id = %s", (contract_id, get_user_id()))
         return c.fetchone()
 
 
-def full_path(doc):
-    return os.path.join(BASE_DIR, doc["file_path"])
+def full_path(contract):
+    return os.path.join(BASE_DIR, contract["file_path"])
 
 
-def count_pages(doc):
-    with pymupdf.open(full_path(doc)) as pdf:
+def count_pages(contract):
+    with pymupdf.open(full_path(contract)) as pdf:
         return pdf.page_count
 
 
-def preview_path(doc, page):
-    return os.path.join(PREVIEW_DIR, os.path.basename(doc["file_path"]) + "_" + str(page) + ".png")
+def preview_path(contract, page):
+    return os.path.join(PREVIEW_DIR, os.path.basename(contract["file_path"]) + "_" + str(page) + ".png")
 
 
 def remove_file(path):
@@ -307,8 +290,7 @@ def cleanup_stale_previews(max_age_seconds=3600):
             pass
 
 
-# 임시 파일 찾기 (본인 것 + 같은 종류만)
-def find_preview(kind, token):
+def find_preview(token):
     if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
         return None, None
     pdf_path, meta_path = preview_paths(token)
@@ -321,25 +303,14 @@ def find_preview(kind, token):
         return None, None
     if str(meta.get("user_id")) != str(get_user_id()):
         return None, None
-    if meta.get("kind", "contracts") != kind:
-        return None, None
     return pdf_path, meta
 
 
-def insert_doc(kind, file_name, file_path):
+# 계약서 목록
+@app.route("/api/contracts", methods=["GET"])
+def get_contracts():
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute(
-            "INSERT INTO " + table_of(kind) + " (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-            (get_user_id(), file_name, file_path),
-        )
-        return c.fetchone()
-
-
-# 목록
-@app.route(KIND_PATH, methods=["GET"])
-def get_docs(kind):
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, file_name, file_path FROM " + table_of(kind) + " WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        c.execute("SELECT id, file_name, file_path FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
         rows = c.fetchall()
 
     result = []
@@ -348,9 +319,9 @@ def get_docs(kind):
     return send(result)
 
 
-# 임시 업로드 (미리보기용, DB 저장 전)
-@app.route(KIND_PATH + "/preview", methods=["POST"])
-def preview_doc(kind):
+# 계약서 임시 업로드 (미리보기용, DB 저장 전)
+@app.route("/api/contracts/preview", methods=["POST"])
+def preview_contract():
     cleanup_stale_previews()
     token = uuid.uuid4().hex
     pdf_path, meta_path = preview_paths(token)
@@ -361,19 +332,19 @@ def preview_doc(kind):
 
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(
-            {"user_id": str(get_user_id()), "kind": kind, "file_name": file_name, "page_count": page_count},
+            {"user_id": str(get_user_id()), "file_name": file_name, "page_count": page_count},
             f,
             ensure_ascii=False,
         )
     return send({"token": token, "file_name": file_name, "page_count": page_count}, 201)
 
 
-# 임시 파일 페이지 그림 (메모리 렌더링)
-@app.route(KIND_PATH + "/preview/<token>/pages/<int:page>", methods=["GET"])
-def get_preview_page(kind, token, page):
-    pdf_path, _ = find_preview(kind, token)
+# 임시 계약서 페이지 그림 (메모리 렌더링)
+@app.route("/api/contracts/preview/<token>/pages/<int:page>", methods=["GET"])
+def get_preview_contract_page(token, page):
+    pdf_path, _ = find_preview(token)
     if pdf_path is None:
-        return send({"error": "임시 " + label_of(kind) + "를 찾을 수 없어요"}, 404)
+        return send({"error": "임시 계약서를 찾을 수 없어요"}, 404)
 
     with pymupdf.open(pdf_path) as pdf:
         if page < 1 or page > pdf.page_count:
@@ -382,12 +353,12 @@ def get_preview_page(kind, token, page):
     return send_file(io.BytesIO(png_bytes), mimetype="image/png")
 
 
-# 임시 파일 확정 저장 (완료 버튼)
-@app.route(KIND_PATH + "/preview/<token>/confirm", methods=["POST"])
-def confirm_preview(kind, token):
-    pdf_path, meta = find_preview(kind, token)
+# 임시 계약서 확정 저장 (완료 버튼)
+@app.route("/api/contracts/preview/<token>/confirm", methods=["POST"])
+def confirm_preview_contract(token):
+    pdf_path, meta = find_preview(token)
     if pdf_path is None:
-        return send({"error": "만료되었거나 없는 임시 " + label_of(kind) + "예요"}, 404)
+        return send({"error": "만료되었거나 없는 임시 계약서예요"}, 404)
 
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     dest_path = os.path.join(BASE_DIR, file_path)
@@ -395,23 +366,28 @@ def confirm_preview(kind, token):
     _, meta_path = preview_paths(token)
     remove_file(meta_path)
 
-    row = insert_doc(kind, meta["file_name"], file_path)
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+            (get_user_id(), meta["file_name"], file_path),
+        )
+        row = c.fetchone()
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": meta["page_count"]}, 201)
 
 
-# 임시 파일 삭제 (취소/이탈 시)
-@app.route(KIND_PATH + "/preview/<token>", methods=["DELETE"])
-def delete_preview(kind, token):
-    pdf_path, _ = find_preview(kind, token)
+# 임시 계약서 삭제 (취소/이탈 시)
+@app.route("/api/contracts/preview/<token>", methods=["DELETE"])
+def delete_preview_contract(token):
+    pdf_path, _ = find_preview(token)
     if pdf_path is None:
         return send({"deleted": False})
     remove_preview_files(token)
     return send({"deleted": True})
 
 
-# 바로 업로드
-@app.route(KIND_PATH, methods=["POST"])
-def add_doc(kind):
+# 계약서 업로드
+@app.route("/api/contracts", methods=["POST"])
+def add_contract():
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     path = os.path.join(BASE_DIR, file_path)
 
@@ -419,46 +395,51 @@ def add_doc(kind):
     if err:
         return send({"error": err[0]}, err[1])
 
-    row = insert_doc(kind, file_name, file_path)
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+            (get_user_id(), file_name, file_path),
+        )
+        row = c.fetchone()
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": page_count}, 201)
 
 
-# 조회
-@app.route(KIND_PATH + "/<int:doc_id>", methods=["GET"])
-def get_doc(kind, doc_id):
-    doc = find_doc(kind, doc_id)
-    if doc is None:
-        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
-    return send({"id": doc["id"], "file_name": doc["file_name"], "page_count": count_pages(doc)})
+# 계약서 조회
+@app.route("/api/contracts/<int:contract_id>", methods=["GET"])
+def get_contract(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract)})
 
 
-# 삭제
-@app.route(KIND_PATH + "/<int:doc_id>", methods=["DELETE"])
-def delete_doc(kind, doc_id):
-    doc = find_doc(kind, doc_id)
-    if doc is None:
+# 계약서 삭제
+@app.route("/api/contracts/<int:contract_id>", methods=["DELETE"])
+def delete_contract(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
         return send({"deleted": False})
 
-    page_count = count_pages(doc)
+    page_count = count_pages(contract)
     with conn.cursor() as c:
-        c.execute("DELETE FROM " + table_of(kind) + " WHERE id = %s", (doc_id,))
-    remove_file(full_path(doc))
+        c.execute("DELETE FROM contracts WHERE id = %s", (contract_id,))
+    remove_file(full_path(contract))
     for page in range(1, page_count + 1):
-        remove_file(preview_path(doc, page))
+        remove_file(preview_path(contract, page))
     return send({"deleted": True})
 
 
 # 페이지 그림
-@app.route(KIND_PATH + "/<int:doc_id>/pages/<int:page>", methods=["GET"])
-def get_doc_page(kind, doc_id, page):
-    doc = find_doc(kind, doc_id)
-    if doc is None:
-        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
+@app.route("/api/contracts/<int:contract_id>/pages/<int:page>", methods=["GET"])
+def get_contract_page(contract_id, page):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
 
-    png = preview_path(doc, page)
+    png = preview_path(contract, page)
     if not os.path.exists(png):
         # 캐시 생성
-        with pymupdf.open(full_path(doc)) as pdf:
+        with pymupdf.open(full_path(contract)) as pdf:
             if page < 1 or page > pdf.page_count:
                 return send({"error": "없는 페이지예요"}, 404)
             temp = png + "." + uuid.uuid4().hex + ".tmp"
@@ -468,12 +449,12 @@ def get_doc_page(kind, doc_id, page):
 
 
 # 원본 파일
-@app.route(KIND_PATH + "/<int:doc_id>/file", methods=["GET"])
-def get_doc_file(kind, doc_id):
-    doc = find_doc(kind, doc_id)
-    if doc is None:
-        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
-    return send_file(full_path(doc), mimetype="application/pdf", download_name=doc["file_name"])
+@app.route("/api/contracts/<int:contract_id>/file", methods=["GET"])
+def get_contract_file(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+    return send_file(full_path(contract), mimetype="application/pdf", download_name=contract["file_name"])
 
 
 # 용량 초과
