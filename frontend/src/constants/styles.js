@@ -38,7 +38,7 @@ export const s = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
   card: { width: "48%", marginBottom: 14 },
   thumb: { height: 150, borderWidth: 1, borderColor: color.line, borderRadius: 12, backgroundColor: color.soft, alignItems: "center", justifyContent: "center" },
-  cardTitle: { fontSize: 14, color: color.text, marginTop: 8, flex: 1 },
+  cardTitle: { fontSize: 14, color: color.text, marginTop: 8 },
 
   // 동그란 버튼
   chip: { paddingVertical: 7, paddingHorizontal: 13, borderRadius: 20, borderWidth: 1, borderColor: color.line, marginRight: 6, marginBottom: 8 },

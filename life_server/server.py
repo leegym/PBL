@@ -411,8 +411,8 @@ def cleanup_stale_previews(max_age_seconds=3600):
             pass
 
 
-# 임시 파일 찾기 (본인 것만)
-def find_preview(token):
+# 임시 파일 찾기 (본인 것 + 같은 종류만)
+def find_preview(kind, token):
     if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
         return None, None
     pdf_path, meta_path = preview_paths(token)
@@ -425,12 +425,17 @@ def find_preview(token):
         return None, None
     if str(meta.get("user_id")) != str(get_user_id()):
         return None, None
+    if meta.get("kind", "contracts") != kind:
+        return None, None
     return pdf_path, meta
 
 
-# 계약서 임시 업로드 (미리보기용, DB 저장 전)
-@app.route("/api/contracts/preview", methods=["POST"])
-def preview_contract():
+PREVIEW_KIND_PATH = "/api/<any(contracts, registries):kind>/preview"
+
+
+# 계약서·등기부 임시 업로드 (미리보기용, DB 저장 전)
+@app.route(PREVIEW_KIND_PATH, methods=["POST"])
+def preview_contract(kind):
     cleanup_stale_previews()
 
     file = request.files.get("file")
@@ -462,16 +467,17 @@ def preview_contract():
         return send({"error": problem}, 400)
 
     with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump({"user_id": str(get_user_id()), "file_name": file_name, "page_count": page_count}, f, ensure_ascii=False)
+        json.dump({"user_id": str(get_user_id()), "kind": kind, "file_name": file_name, "page_count": page_count}, f, ensure_ascii=False)
     return send({"token": token, "file_name": file_name, "page_count": page_count}, 201)
 
 
-# 임시 계약서 페이지 그림 (메모리 렌더링)
-@app.route("/api/contracts/preview/<token>/pages/<int:page>", methods=["GET"])
-def get_preview_contract_page(token, page):
-    pdf_path, _ = find_preview(token)
+# 임시 파일 페이지 그림 (메모리 렌더링)
+@app.route(PREVIEW_KIND_PATH + "/<token>/pages/<int:page>", methods=["GET"])
+def get_preview_contract_page(kind, token, page):
+    pdf_path, _ = find_preview(kind, token)
     if pdf_path is None:
-        return send({"error": "임시 계약서를 찾을 수 없어요"}, 404)
+        label = "등기부" if kind == "registries" else "계약서"
+        return send({"error": "임시 " + label + "를 찾을 수 없어요"}, 404)
 
     with pymupdf.open(pdf_path) as pdf:
         if page < 1 or page > pdf.page_count:
@@ -480,12 +486,13 @@ def get_preview_contract_page(token, page):
     return send_file(io.BytesIO(png_bytes), mimetype="image/png")
 
 
-# 임시 계약서 확정 저장 (완료 버튼) → 공용 저장소 + DB
-@app.route("/api/contracts/preview/<token>/confirm", methods=["POST"])
-def confirm_preview_contract(token):
-    pdf_path, meta = find_preview(token)
+# 임시 파일 확정 저장 (완료 버튼) → 공용 저장소 + DB
+@app.route(PREVIEW_KIND_PATH + "/<token>/confirm", methods=["POST"])
+def confirm_preview_contract(kind, token):
+    pdf_path, meta = find_preview(kind, token)
     if pdf_path is None:
-        return send({"error": "만료되었거나 없는 임시 계약서예요"}, 404)
+        label = "등기부" if kind == "registries" else "계약서"
+        return send({"error": "만료되었거나 없는 임시 " + label + "예요"}, 404)
 
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     dest_path = os.path.join(BASE_DIR, file_path)
@@ -505,6 +512,13 @@ def confirm_preview_contract(token):
 
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as c:
+            if kind == "registries":
+                c.execute(
+                    "INSERT INTO registries (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, contract_id, file_name",
+                    (get_user_id(), saved["file_name"], saved["file_path"]),
+                )
+                row = c.fetchone()
+                return send(registry_info(row, saved["page_count"]), 201)
             c.execute(
                 "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
                 (get_user_id(), saved["file_name"], saved["file_path"]),
@@ -516,10 +530,10 @@ def confirm_preview_contract(token):
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
 
 
-# 임시 계약서 삭제 (취소/이탈 시)
-@app.route("/api/contracts/preview/<token>", methods=["DELETE"])
-def delete_preview_contract(token):
-    pdf_path, _ = find_preview(token)
+# 임시 파일 삭제 (취소/이탈 시)
+@app.route(PREVIEW_KIND_PATH + "/<token>", methods=["DELETE"])
+def delete_preview_contract(kind, token):
+    pdf_path, _ = find_preview(kind, token)
     if pdf_path is None:
         return send({"deleted": False})
     remove_preview_files(token)

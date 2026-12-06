@@ -43,9 +43,6 @@ export default function AnalysisList() {
 
       <ScrollView contentContainerStyle={s.content}>
         {error !== "" ? <Text style={{ color: color.red, marginBottom: 10 }}>{error}</Text> : null}
-        {error === "" && contracts.length === 0 ? (
-          <Text style={{ color: "#aaa", marginBottom: 14 }}>아직 올린 계약서가 없어요. ＋를 눌러 계약서 PDF를 올려 보세요.</Text>
-        ) : null}
 
         <View style={s.grid}>
           {/* 추가 카드 */}
@@ -54,6 +51,11 @@ export default function AnalysisList() {
               <Text style={{ fontSize: 40, color: "#bbb" }}>＋</Text>
             </View>
           </TouchableOpacity>
+          {error === "" && contracts.length === 0 ? (
+            <View style={[s.card, { height: 150, justifyContent: "center" }]}>
+              <Text style={{ fontSize: 13, color: "#aaa" }}>올린 계약서가 없어요</Text>
+            </View>
+          ) : null}
           {contracts.map(function (item) {
             return (
               <TouchableOpacity key={item.id} style={s.card} onPress={function () { router.push("/contract/" + item.id); }}>
@@ -62,15 +64,10 @@ export default function AnalysisList() {
                   <Image source={{ uri: fileUrl("/api/contracts/" + item.id + "/pages/1") }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                 </View>
                 <Text style={s.cardTitle} numberOfLines={1}>{item.file_name}</Text>
-                <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>{item.page_count}쪽</Text>
               </TouchableOpacity>
             );
           })}
         </View>
-
-        {/* <TouchableOpacity style={[s.button, { marginTop: 10 }]} onPress={goUpload}>
-          <Text style={s.buttonText}>＋ 계약서 올리기</Text>
-        </TouchableOpacity> */}
       </ScrollView>
 
       <BottomBar />
