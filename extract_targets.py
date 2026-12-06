@@ -168,6 +168,8 @@ def extract_targets(contract: str) -> ExtractResult:
       return targets
 
 
-result = extract_targets(contract)
+# 직접 실행할 때만 예시 계약서로 테스트 (서버에서 import할 때는 실행 안 함)
+if __name__ == "__main__":
+  result = extract_targets(contract)
 
-print(json.dumps(result, ensure_ascii=False, indent=4))
+  print(json.dumps(result, ensure_ascii=False, indent=4))

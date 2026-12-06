@@ -6,7 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
-import { isAnalyzing, LEVELS, OVERALL } from "../../constants/analysis";
+import { isAnalyzing, LEVELS } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
 // 근거 글자로 (법령 목록 [{law_label, article_no, point}] 또는 글자)
@@ -144,21 +144,17 @@ export default function AnalysisResult() {
     body = <ActivityIndicator color={color.main} style={{ marginTop: 40 }} />;
   } else if (analyzing) {
     body = <Notice loading title="분석 중이에요"
-      body={"분석이 끝나면 이 화면에 결과가 나와요.\n화면을 나가도 마이페이지 '파일별 분석 진행 현황'에서 확인할 수 있어요."} />;
+      body={"보통 1~3분 정도 걸려요 (스캔한 PDF는 더 걸려요). 끝나면 이 화면에 결과가 나와요.\n화면을 나가도 마이페이지 '파일별 분석 진행 현황'에서 확인할 수 있어요."} />;
   } else if (data.status === "failed") {
     body = <Notice icon="alert-circle-outline" title="분석에 실패했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
   } else if (data.status !== "completed") {
     body = <Notice icon="document-text-outline" title="아직 분석하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
   } else {
-    const overall = OVERALL[data.overall_level];
     body = (
       <View>
-        {/* 종합 위험도 */}
-        <View style={[s.box, { padding: 18, alignItems: "center", marginBottom: 22 }]}>
-          <Text style={{ fontSize: 21, fontWeight: "bold", color: color.text }}>
-            {overall ? overall.emoji + " " : ""}종합 위험도: <Text style={{ fontSize: 21, fontWeight: "bold", color: overall ? overall.color : color.gray }}>{overall ? overall.name : "-"}</Text>
-          </Text>
-          <View style={[s.row, { marginTop: 12 }]}>
+        {/* 등급별 특약 수 */}
+        <View style={[s.box, { padding: 16, alignItems: "center", marginBottom: 22 }]}>
+          <View style={s.row}>
             {["risk", "caution", "normal"].map(function (level) {
               const lv = LEVELS[level];
               return (

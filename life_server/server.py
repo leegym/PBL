@@ -2,6 +2,8 @@
 import os
 import glob
 import json
+import threading
+import traceback
 import uuid
 import urllib.error
 import urllib.parse
@@ -10,9 +12,11 @@ from datetime import date
 
 import psycopg2
 import pymupdf  # PDF→그림
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
+
+import analysis_runner  # 계약서 AI 분석 연결
 
 # DB 연결
 load_dotenv()
@@ -415,12 +419,48 @@ def get_contract(contract_id):
 
 
 # [계약서 분석]
-# 분석 흐름 (AI 분석 코드 연결 지점)
-#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꿈
-#   2) AI 분석 코드가 status='processing'인 계약서를 분석해서
-#      contract_findings에 특약별 결과를 넣고, contracts.overall_level과 status='completed'로 바꿈
-#      (실패하면 status='failed')
+# 분석 흐름
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
+#   2) analysis_runner가 팀원 분석 코드(루트 폴더)로 분석 → contract_findings에 특약별 결과 저장,
+#      contracts.overall_level과 status='completed' (실패하면 status='failed', 이유는 서버 창에 출력)
 #   3) 앱은 아래 /analysis로 결과를 읽어서 보여줌
+#   ※ 분석 중에 서버를 끄거나 server.py를 고쳐 자동 재시작되면 그 분석은 '분석 중'으로 멈춤
+
+ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
+
+FINDING_COLUMNS = ["clause_no", "unit_index", "category_major", "category_minor", "level", "decided_by", "rule_id",
+                   "review_priority", "title", "body", "fix_suggestion", "target_clause", "target_summary",
+                   "evidence", "order_no", "extracted", "judgment_log"]
+JSON_COLUMNS = {"evidence", "extracted", "judgment_log"}
+
+
+# 뒤에서 분석 실행 (요청 처리와 별도 스레드, DB 연결도 따로)
+def run_analysis(contract):
+    contract_id = contract["id"]
+    with ANALYSIS_SLOTS:
+        try:
+            print("[분석 시작] 계약서", contract_id, contract["file_name"])
+            overall, rows = analysis_runner.analyze(full_path(contract))
+
+            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+            try:
+                with db, db.cursor() as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+                    c.execute("DELETE FROM contract_findings WHERE contract_id = %s", (contract_id,))
+                    sql = ("INSERT INTO contract_findings (contract_id, " + ", ".join(FINDING_COLUMNS) + ") VALUES (%s, "
+                           + ", ".join(["%s"] * len(FINDING_COLUMNS)) + ")")
+                    for row in rows:
+                        values = [Json(row[k]) if k in JSON_COLUMNS and row[k] is not None else row[k] for k in FINDING_COLUMNS]
+                        c.execute(sql, [contract_id] + values)
+                    c.execute("UPDATE contracts SET status = 'completed', overall_level = %s WHERE id = %s", (overall, contract_id))
+            finally:
+                db.close()
+            print("[분석 완료] 계약서", contract_id, "특약", len(rows), "개, 종합", overall)
+        except Exception as e:
+            print("[분석 실패] 계약서", contract_id, ":", e)
+            traceback.print_exc()
+            with conn.cursor() as c:
+                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+
 
 # 분석 요청
 @app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
@@ -431,9 +471,13 @@ def analyze_contract(contract_id):
 
     status = contract["status"]
     if status in ("pending", "failed"):  # 처음 요청 또는 실패 후 다시 요청
+        missing = analysis_runner.missing_env()
+        if missing:
+            return send({"error": "AI 분석 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
         status = "processing"
         with conn.cursor() as c:
             c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
+        threading.Thread(target=run_analysis, args=(contract,), daemon=True).start()
     return send({"id": contract_id, "status": status})
 
 

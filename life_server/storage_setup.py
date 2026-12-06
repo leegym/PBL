@@ -1,7 +1,7 @@
 # 계약서 PDF 저장소 준비 (PC마다 한 번만 실행: cd life_server → python storage_setup.py)
 # 1) Supabase Storage에 contracts 버킷이 없으면 만듦
-# 2) 이 PC에 있는 계약서 PDF 중 DB에 등록된 것을 저장소에 올림
-#    → 팀원마다 자기 PC에서 한 번씩 실행하면 예전 계약서도 모두 공유됨
+# 2) 이 PC에 있는 계약서·등기부 PDF 중 DB에 등록된 것을 저장소에 올림
+#    → 팀원마다 자기 PC에서 한 번씩 실행하면 예전 파일도 모두 공유됨 (여러 번 실행해도 괜찮음)
 import json
 import os
 
@@ -31,14 +31,15 @@ else:
         raise SystemExit(1)
     print("버킷 만듦:", server.BUCKET)
 
-# 2) 예전 계약서 올리기
+# 2) 예전 계약서·등기부 올리기
 with server.conn.cursor(cursor_factory=RealDictCursor) as c:
-    c.execute("SELECT id, file_name, file_path FROM contracts ORDER BY id")
+    c.execute("SELECT '계약서' AS kind, id, file_name, file_path FROM contracts"
+              " UNION ALL SELECT '등기부' AS kind, id, file_name, file_path FROM registries ORDER BY kind, id")
     rows = c.fetchall()
 
 for row in rows:
     path = server.local_path(row)
-    label = "[" + str(row["id"]) + "] " + row["file_name"]
+    label = row["kind"] + " [" + str(row["id"]) + "] " + row["file_name"]
     if not os.path.exists(path):
         print(label, "→ 이 PC에 파일 없음 (올린 사람 PC에서 실행해야 해요)")
         continue
