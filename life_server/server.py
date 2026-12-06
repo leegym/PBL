@@ -1,6 +1,9 @@
 # 자취 서버
+import io
 import os
+import re
 import json
+import time
 import uuid
 from datetime import date
 
@@ -24,7 +27,9 @@ days = ["월", "화", "수", "목", "금", "토", "일"]  # 요일(월=0)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 PREVIEW_DIR = os.path.join(UPLOAD_DIR, "previews")
+TMP_DIR = os.path.join(UPLOAD_DIR, "tmp")
 os.makedirs(PREVIEW_DIR, exist_ok=True)
+os.makedirs(TMP_DIR, exist_ok=True)
 
 
 # CORS 허용
@@ -204,26 +209,43 @@ def get_alarms():
     return send(alarms)
 
 
-# [계약서]
+# [계약서·등기부]
+# 같은 API 모양을 쓰고, 주소의 kind 로 테이블을 나눔
+#   /api/contracts/...  → contracts 테이블
+#   /api/registries/... → registries 테이블
+KINDS = {
+    "contracts": {"table": "contracts", "label": "계약서"},
+    "registries": {"table": "registries", "label": "등기부"},
+}
+KIND_PATH = "/api/<any(contracts, registries):kind>"
 
-# 계약서 찾기
-def find_contract(contract_id):
+
+def table_of(kind):
+    return KINDS[kind]["table"]
+
+
+def label_of(kind):
+    return KINDS[kind]["label"]
+
+
+# 문서 찾기
+def find_doc(kind, doc_id):
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT * FROM contracts WHERE id = %s AND user_id = %s", (contract_id, get_user_id()))
+        c.execute("SELECT * FROM " + table_of(kind) + " WHERE id = %s AND user_id = %s", (doc_id, get_user_id()))
         return c.fetchone()
 
 
-def full_path(contract):
-    return os.path.join(BASE_DIR, contract["file_path"])
+def full_path(doc):
+    return os.path.join(BASE_DIR, doc["file_path"])
 
 
-def count_pages(contract):
-    with pymupdf.open(full_path(contract)) as pdf:
+def count_pages(doc):
+    with pymupdf.open(full_path(doc)) as pdf:
         return pdf.page_count
 
 
-def preview_path(contract, page):
-    return os.path.join(PREVIEW_DIR, os.path.basename(contract["file_path"]) + "_" + str(page) + ".png")
+def preview_path(doc, page):
+    return os.path.join(PREVIEW_DIR, os.path.basename(doc["file_path"]) + "_" + str(page) + ".png")
 
 
 def remove_file(path):
@@ -231,11 +253,93 @@ def remove_file(path):
         os.remove(path)
 
 
-# 계약서 목록
-@app.route("/api/contracts", methods=["GET"])
-def get_contracts():
+def save_and_validate_pdf(dest_path):
+    file = request.files.get("file")
+    if file is None or file.filename == "":
+        return None, 0, ("파일이 없어요", 400)
+
+    file_name = request.form.get("name") or file.filename
+    if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
+        return None, 0, ("PDF 파일만 올릴 수 있어요", 400)
+
+    file.save(dest_path)
+
+    problem = None
+    page_count = 0
+    try:
+        with pymupdf.open(dest_path, filetype="pdf") as pdf:
+            page_count = pdf.page_count
+            if pdf.needs_pass:
+                problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
+            elif page_count == 0:
+                problem = "빈 PDF예요"
+    except Exception:
+        problem = "PDF 파일을 읽을 수 없어요"
+
+    if problem:
+        remove_file(dest_path)
+        return None, 0, (problem, 400)
+
+    return file_name, page_count, None
+
+
+def preview_paths(token):
+    return (
+        os.path.join(TMP_DIR, token + ".pdf"),
+        os.path.join(TMP_DIR, token + ".json"),
+    )
+
+
+def remove_preview_files(token):
+    pdf_path, meta_path = preview_paths(token)
+    remove_file(pdf_path)
+    remove_file(meta_path)
+
+
+def cleanup_stale_previews(max_age_seconds=3600):
+    now = time.time()
+    for name in os.listdir(TMP_DIR):
+        path = os.path.join(TMP_DIR, name)
+        try:
+            if os.path.isfile(path) and now - os.path.getmtime(path) > max_age_seconds:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+# 임시 파일 찾기 (본인 것 + 같은 종류만)
+def find_preview(kind, token):
+    if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
+        return None, None
+    pdf_path, meta_path = preview_paths(token)
+    if not os.path.exists(pdf_path) or not os.path.exists(meta_path):
+        return None, None
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    except Exception:
+        return None, None
+    if str(meta.get("user_id")) != str(get_user_id()):
+        return None, None
+    if meta.get("kind", "contracts") != kind:
+        return None, None
+    return pdf_path, meta
+
+
+def insert_doc(kind, file_name, file_path):
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, file_name, file_path FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        c.execute(
+            "INSERT INTO " + table_of(kind) + " (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+            (get_user_id(), file_name, file_path),
+        )
+        return c.fetchone()
+
+
+# 목록
+@app.route(KIND_PATH, methods=["GET"])
+def get_docs(kind):
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT id, file_name, file_path FROM " + table_of(kind) + " WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
         rows = c.fetchall()
 
     result = []
@@ -244,86 +348,117 @@ def get_contracts():
     return send(result)
 
 
-# 계약서 업로드
-@app.route("/api/contracts", methods=["POST"])
-def add_contract():
-    file = request.files.get("file")
-    if file is None or file.filename == "":
-        return send({"error": "파일이 없어요"}, 400)
+# 임시 업로드 (미리보기용, DB 저장 전)
+@app.route(KIND_PATH + "/preview", methods=["POST"])
+def preview_doc(kind):
+    cleanup_stale_previews()
+    token = uuid.uuid4().hex
+    pdf_path, meta_path = preview_paths(token)
 
-    # 원래 이름
-    file_name = request.form.get("name") or file.filename
+    file_name, page_count, err = save_and_validate_pdf(pdf_path)
+    if err:
+        return send({"error": err[0]}, err[1])
 
-    # PDF만
-    if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
-        return send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {"user_id": str(get_user_id()), "kind": kind, "file_name": file_name, "page_count": page_count},
+            f,
+            ensure_ascii=False,
+        )
+    return send({"token": token, "file_name": file_name, "page_count": page_count}, 201)
 
-    # 고유 이름
+
+# 임시 파일 페이지 그림 (메모리 렌더링)
+@app.route(KIND_PATH + "/preview/<token>/pages/<int:page>", methods=["GET"])
+def get_preview_page(kind, token, page):
+    pdf_path, _ = find_preview(kind, token)
+    if pdf_path is None:
+        return send({"error": "임시 " + label_of(kind) + "를 찾을 수 없어요"}, 404)
+
+    with pymupdf.open(pdf_path) as pdf:
+        if page < 1 or page > pdf.page_count:
+            return send({"error": "없는 페이지예요"}, 404)
+        png_bytes = pdf[page - 1].get_pixmap(dpi=144).tobytes("png")
+    return send_file(io.BytesIO(png_bytes), mimetype="image/png")
+
+
+# 임시 파일 확정 저장 (완료 버튼)
+@app.route(KIND_PATH + "/preview/<token>/confirm", methods=["POST"])
+def confirm_preview(kind, token):
+    pdf_path, meta = find_preview(kind, token)
+    if pdf_path is None:
+        return send({"error": "만료되었거나 없는 임시 " + label_of(kind) + "예요"}, 404)
+
+    file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
+    dest_path = os.path.join(BASE_DIR, file_path)
+    os.replace(pdf_path, dest_path)
+    _, meta_path = preview_paths(token)
+    remove_file(meta_path)
+
+    row = insert_doc(kind, meta["file_name"], file_path)
+    return send({"id": row["id"], "file_name": row["file_name"], "page_count": meta["page_count"]}, 201)
+
+
+# 임시 파일 삭제 (취소/이탈 시)
+@app.route(KIND_PATH + "/preview/<token>", methods=["DELETE"])
+def delete_preview(kind, token):
+    pdf_path, _ = find_preview(kind, token)
+    if pdf_path is None:
+        return send({"deleted": False})
+    remove_preview_files(token)
+    return send({"deleted": True})
+
+
+# 바로 업로드
+@app.route(KIND_PATH, methods=["POST"])
+def add_doc(kind):
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     path = os.path.join(BASE_DIR, file_path)
-    file.save(path)
 
-    # PDF 검사
-    problem = None
-    page_count = 0
-    try:
-        with pymupdf.open(path, filetype="pdf") as pdf:
-            page_count = pdf.page_count
-            if pdf.needs_pass:
-                problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
-            elif page_count == 0:
-                problem = "빈 PDF예요"
-    except Exception:
-        problem = "PDF 파일을 읽을 수 없어요"
-    if problem:
-        remove_file(path)
-        return send({"error": problem}, 400)
+    file_name, page_count, err = save_and_validate_pdf(path)
+    if err:
+        return send({"error": err[0]}, err[1])
 
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute(
-            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-            (get_user_id(), file_name, file_path),
-        )
-        row = c.fetchone()
+    row = insert_doc(kind, file_name, file_path)
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": page_count}, 201)
 
 
-# 계약서 조회
-@app.route("/api/contracts/<int:contract_id>", methods=["GET"])
-def get_contract(contract_id):
-    contract = find_contract(contract_id)
-    if contract is None:
-        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract)})
+# 조회
+@app.route(KIND_PATH + "/<int:doc_id>", methods=["GET"])
+def get_doc(kind, doc_id):
+    doc = find_doc(kind, doc_id)
+    if doc is None:
+        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
+    return send({"id": doc["id"], "file_name": doc["file_name"], "page_count": count_pages(doc)})
 
 
-# 계약서 삭제
-@app.route("/api/contracts/<int:contract_id>", methods=["DELETE"])
-def delete_contract(contract_id):
-    contract = find_contract(contract_id)
-    if contract is None:
+# 삭제
+@app.route(KIND_PATH + "/<int:doc_id>", methods=["DELETE"])
+def delete_doc(kind, doc_id):
+    doc = find_doc(kind, doc_id)
+    if doc is None:
         return send({"deleted": False})
 
-    page_count = count_pages(contract)
+    page_count = count_pages(doc)
     with conn.cursor() as c:
-        c.execute("DELETE FROM contracts WHERE id = %s", (contract_id,))
-    remove_file(full_path(contract))
+        c.execute("DELETE FROM " + table_of(kind) + " WHERE id = %s", (doc_id,))
+    remove_file(full_path(doc))
     for page in range(1, page_count + 1):
-        remove_file(preview_path(contract, page))
+        remove_file(preview_path(doc, page))
     return send({"deleted": True})
 
 
 # 페이지 그림
-@app.route("/api/contracts/<int:contract_id>/pages/<int:page>", methods=["GET"])
-def get_contract_page(contract_id, page):
-    contract = find_contract(contract_id)
-    if contract is None:
-        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+@app.route(KIND_PATH + "/<int:doc_id>/pages/<int:page>", methods=["GET"])
+def get_doc_page(kind, doc_id, page):
+    doc = find_doc(kind, doc_id)
+    if doc is None:
+        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
 
-    png = preview_path(contract, page)
+    png = preview_path(doc, page)
     if not os.path.exists(png):
         # 캐시 생성
-        with pymupdf.open(full_path(contract)) as pdf:
+        with pymupdf.open(full_path(doc)) as pdf:
             if page < 1 or page > pdf.page_count:
                 return send({"error": "없는 페이지예요"}, 404)
             temp = png + "." + uuid.uuid4().hex + ".tmp"
@@ -333,12 +468,12 @@ def get_contract_page(contract_id, page):
 
 
 # 원본 파일
-@app.route("/api/contracts/<int:contract_id>/file", methods=["GET"])
-def get_contract_file(contract_id):
-    contract = find_contract(contract_id)
-    if contract is None:
-        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-    return send_file(full_path(contract), mimetype="application/pdf", download_name=contract["file_name"])
+@app.route(KIND_PATH + "/<int:doc_id>/file", methods=["GET"])
+def get_doc_file(kind, doc_id):
+    doc = find_doc(kind, doc_id)
+    if doc is None:
+        return send({"error": "삭제되었거나 없는 " + label_of(kind) + "예요"}, 404)
+    return send_file(full_path(doc), mimetype="application/pdf", download_name=doc["file_name"])
 
 
 # 용량 초과

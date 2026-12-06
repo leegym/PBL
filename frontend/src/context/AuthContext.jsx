@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCommonUserId } from '../constants/api';
+import { Alert } from 'react-native';
+import { router } from 'expo-router';
 
 const AuthContext = createContext(null);
 
@@ -76,6 +78,20 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const requireAuth = (featureName = '이 기능') => {
+    if (Boolean(user)) {
+      return true;
+    }
+    Alert.alert(
+      '로그인 필요',
+      `${featureName}은(는) 로그인 후 이용할 수 있습니다.`,
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '로그인', onPress: () => router.push('/login') },
+      ]
+    );
+    return false;
+  };
   const isLoggedIn = Boolean(user);
 
   return (
@@ -88,6 +104,7 @@ export function AuthProvider({ children }) {
         loginSuccess,
         continueAsGuest,
         logout,
+        requireAuth,
       }}
     >
       {children}

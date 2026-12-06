@@ -44,9 +44,13 @@ export function Header(props) {
 // A4 비율
 export function DocPages(props) {
   const total = Math.max(0, Number(props.count) || 0);
-  if (!props.id || total === 0) {
+  if ((!props.id && !props.token) || total === 0) {
     return null;
   }
+  const kind = props.kind || "contracts"; // contracts | registries
+  const basePath = props.token
+    ? "/api/" + kind + "/preview/" + props.token
+    : "/api/" + kind + "/" + props.id;
   const pages = [];
   for (let n = 1; n <= total; n++) {
     pages.push(n);
@@ -59,7 +63,7 @@ export function DocPages(props) {
           <View key={n} style={{ marginBottom: 14 }}>
             <View style={{ width: "100%", aspectRatio: 1 / 1.414, backgroundColor: color.soft, borderWidth: 1, borderColor: color.line, borderRadius: 8, overflow: "hidden" }}>
               <Image
-                source={{ uri: fileUrl("/api/contracts/" + props.id + "/pages/" + n), headers: { "ngrok-skip-browser-warning": "true" } }}
+                source={{ uri: fileUrl(basePath + "/pages/" + n), headers: { "ngrok-skip-browser-warning": "true" } }}
                 style={{ width: "100%", height: "100%" }}
                 resizeMode="contain"
                 resizeMethod="resize"
