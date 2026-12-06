@@ -4,14 +4,21 @@ import os
 import re
 import json
 import time
+import threading
+import traceback
 import uuid
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import date
 
 import psycopg2
 import pymupdf  # PDF→그림
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
+
+import analysis_runner  # 계약서 AI 분석 연결
 
 # DB 연결
 load_dotenv()
@@ -26,10 +33,60 @@ days = ["월", "화", "수", "목", "금", "토", "일"]  # 요일(월=0)
 # 저장 폴더
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-PREVIEW_DIR = os.path.join(UPLOAD_DIR, "previews")
-TMP_DIR = os.path.join(UPLOAD_DIR, "tmp")
-os.makedirs(PREVIEW_DIR, exist_ok=True)
+TMP_DIR = os.path.join(UPLOAD_DIR, "tmp")  # 완료 전 임시 계약서
 os.makedirs(TMP_DIR, exist_ok=True)
+
+# 계약서 PDF 공용 저장소 (Supabase Storage)
+# .env에 SUPABASE_URL, SUPABASE_SECRET_KEY가 없으면 예전처럼 이 PC에만 저장
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+SUPABASE_SECRET_KEY = (os.getenv("SUPABASE_SECRET_KEY") or "").strip()
+BUCKET = os.getenv("SUPABASE_BUCKET") or "contracts"
+USE_STORAGE = bool(SUPABASE_URL and SUPABASE_SECRET_KEY)
+if not USE_STORAGE:
+    print("[알림] .env에 SUPABASE_URL / SUPABASE_SECRET_KEY가 없어서 계약서 PDF를 이 PC에만 저장해요")
+
+
+# 저장소 요청 → (상태코드, 응답)
+def storage(method, path, data=None, content_type=None):
+    headers = {"apikey": SUPABASE_SECRET_KEY}
+    if SUPABASE_SECRET_KEY.startswith("eyJ"):  # 예전 service_role 키는 Authorization도 필요
+        headers["Authorization"] = "Bearer " + SUPABASE_SECRET_KEY
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(SUPABASE_URL + "/storage/v1/" + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+# 저장소에 올리기 (이름은 uploads/ 뺀 파일 이름)
+def upload_to_storage(path):
+    with open(path, "rb") as f:
+        status, body = storage("POST", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)), f.read(), "application/pdf")
+    if status >= 300:
+        raise Exception("저장소에 올리지 못했어요 (" + str(status) + "): " + body.decode("utf-8", "replace")[:200])
+
+
+# 저장소에서 받기 → 성공 여부
+def download_from_storage(path):
+    status, body = storage("GET", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)))
+    if status != 200:
+        return False
+    temp = path + "." + uuid.uuid4().hex + ".tmp"
+    with open(temp, "wb") as f:
+        f.write(body)
+    os.replace(temp, path)
+    return True
+
+
+# 저장소에서 지우기
+def delete_from_storage(path):
+    body = json.dumps({"prefixes": [os.path.basename(path)]}).encode()
+    status, res = storage("DELETE", "object/" + BUCKET, body, "application/json")
+    if status >= 300:
+        print("저장소 삭제 실패:", status, res.decode("utf-8", "replace")[:200])
 
 
 # CORS 허용
@@ -218,8 +275,19 @@ def find_contract(contract_id):
         return c.fetchone()
 
 
-def full_path(contract):
+# 이 PC 안의 PDF 위치
+def local_path(contract):
     return os.path.join(BASE_DIR, contract["file_path"])
+
+
+# 읽을 PDF 위치 (이 PC에 없으면 저장소에서 받아 둠)
+def full_path(contract):
+    path = local_path(contract)
+    if not os.path.exists(path) and USE_STORAGE:
+        download_from_storage(path)
+    if not os.path.exists(path):
+        raise FileNotFoundError("PDF 파일을 찾을 수 없어요. 저장소가 생기기 전에 다른 PC에서 올린 계약서일 수 있어요")
+    return path
 
 
 def count_pages(contract):
@@ -227,30 +295,51 @@ def count_pages(contract):
         return pdf.page_count
 
 
-def preview_path(contract, page):
-    return os.path.join(PREVIEW_DIR, os.path.basename(contract["file_path"]) + "_" + str(page) + ".png")
-
-
 def remove_file(path):
     if os.path.exists(path):
         os.remove(path)
 
 
-def save_and_validate_pdf(dest_path):
+# 계약서 목록
+@app.route("/api/contracts", methods=["GET"])
+def get_contracts():
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT id, file_name, file_path, status FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        rows = c.fetchall()
+
+    result = []
+    for row in rows:
+        try:
+            page_count = count_pages(row)
+        except Exception:
+            page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
+        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": page_count, "status": row["status"]})
+    return send(result)
+
+
+# 올린 PDF 저장 (검사 + 공용 저장소) → (정보, 에러응답)
+def save_pdf():
     file = request.files.get("file")
     if file is None or file.filename == "":
-        return None, 0, ("파일이 없어요", 400)
+        return None, send({"error": "파일이 없어요"}, 400)
 
+    # 원래 이름
     file_name = request.form.get("name") or file.filename
+
+    # PDF만
     if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
-        return None, 0, ("PDF 파일만 올릴 수 있어요", 400)
+        return None, send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
 
-    file.save(dest_path)
+    # 고유 이름
+    file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
+    path = os.path.join(BASE_DIR, file_path)
+    file.save(path)
 
+    # PDF 검사
     problem = None
     page_count = 0
     try:
-        with pymupdf.open(dest_path, filetype="pdf") as pdf:
+        with pymupdf.open(path, filetype="pdf") as pdf:
             page_count = pdf.page_count
             if pdf.needs_pass:
                 problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
@@ -258,13 +347,45 @@ def save_and_validate_pdf(dest_path):
                 problem = "빈 PDF예요"
     except Exception:
         problem = "PDF 파일을 읽을 수 없어요"
-
     if problem:
-        remove_file(dest_path)
-        return None, 0, (problem, 400)
+        remove_file(path)
+        return None, send({"error": problem}, 400)
 
-    return file_name, page_count, None
+    # 공용 저장소에 올림 (이 PC 파일은 캐시로 남김)
+    if USE_STORAGE:
+        try:
+            upload_to_storage(path)
+        except Exception as e:
+            remove_file(path)
+            return None, send({"error": str(e)}, 502)
 
+    return {"file_name": file_name, "file_path": file_path, "page_count": page_count}, None
+
+
+# 올린 PDF 지우기 (저장소 + 이 PC)
+def remove_pdf(row):
+    if USE_STORAGE:
+        delete_from_storage(local_path(row))
+    remove_file(local_path(row))
+
+
+# 페이지 그림을 폰이 저장해 두는 시간 (같은 번호의 PDF는 내용이 안 바뀜)
+PAGE_CACHE_SECONDS = 60 * 60 * 24  # 하루
+
+
+# PDF 한 쪽 그림 응답 (파일로 저장하지 않고 메모리에서 그려서 보냄)
+def page_image(row, page):
+    with pymupdf.open(full_path(row)) as pdf:
+        if page < 1 or page > pdf.page_count:
+            return send({"error": "없는 페이지예요"}, 404)
+        png_bytes = pdf[page - 1].get_pixmap(dpi=144).tobytes("png")
+    res = send_file(io.BytesIO(png_bytes), mimetype="image/png")
+    res.headers["Cache-Control"] = "private, max-age=" + str(PAGE_CACHE_SECONDS)
+    return res
+
+
+# [계약서 임시 업로드] 완료 버튼을 눌러야 DB·저장소에 저장
+# 임시 파일은 uploads/tmp 에만 두고, 1시간 지나면 자동 정리
 
 def preview_paths(token):
     return (
@@ -290,6 +411,7 @@ def cleanup_stale_previews(max_age_seconds=3600):
             pass
 
 
+# 임시 파일 찾기 (본인 것만)
 def find_preview(token):
     if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
         return None, None
@@ -306,36 +428,41 @@ def find_preview(token):
     return pdf_path, meta
 
 
-# 계약서 목록
-@app.route("/api/contracts", methods=["GET"])
-def get_contracts():
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, file_name, file_path FROM contracts WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
-        rows = c.fetchall()
-
-    result = []
-    for row in rows:
-        result.append({"id": row["id"], "file_name": row["file_name"], "page_count": count_pages(row)})
-    return send(result)
-
-
 # 계약서 임시 업로드 (미리보기용, DB 저장 전)
 @app.route("/api/contracts/preview", methods=["POST"])
 def preview_contract():
     cleanup_stale_previews()
+
+    file = request.files.get("file")
+    if file is None or file.filename == "":
+        return send({"error": "파일이 없어요"}, 400)
+
+    file_name = request.form.get("name") or file.filename
+    if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
+        return send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
+
     token = uuid.uuid4().hex
     pdf_path, meta_path = preview_paths(token)
+    file.save(pdf_path)
 
-    file_name, page_count, err = save_and_validate_pdf(pdf_path)
-    if err:
-        return send({"error": err[0]}, err[1])
+    # PDF 검사
+    problem = None
+    page_count = 0
+    try:
+        with pymupdf.open(pdf_path, filetype="pdf") as pdf:
+            page_count = pdf.page_count
+            if pdf.needs_pass:
+                problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
+            elif page_count == 0:
+                problem = "빈 PDF예요"
+    except Exception:
+        problem = "PDF 파일을 읽을 수 없어요"
+    if problem:
+        remove_file(pdf_path)
+        return send({"error": problem}, 400)
 
     with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {"user_id": str(get_user_id()), "file_name": file_name, "page_count": page_count},
-            f,
-            ensure_ascii=False,
-        )
+        json.dump({"user_id": str(get_user_id()), "file_name": file_name, "page_count": page_count}, f, ensure_ascii=False)
     return send({"token": token, "file_name": file_name, "page_count": page_count}, 201)
 
 
@@ -353,7 +480,7 @@ def get_preview_contract_page(token, page):
     return send_file(io.BytesIO(png_bytes), mimetype="image/png")
 
 
-# 임시 계약서 확정 저장 (완료 버튼)
+# 임시 계약서 확정 저장 (완료 버튼) → 공용 저장소 + DB
 @app.route("/api/contracts/preview/<token>/confirm", methods=["POST"])
 def confirm_preview_contract(token):
     pdf_path, meta = find_preview(token)
@@ -366,13 +493,27 @@ def confirm_preview_contract(token):
     _, meta_path = preview_paths(token)
     remove_file(meta_path)
 
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute(
-            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-            (get_user_id(), meta["file_name"], file_path),
-        )
-        row = c.fetchone()
-    return send({"id": row["id"], "file_name": row["file_name"], "page_count": meta["page_count"]}, 201)
+    saved = {"file_name": meta["file_name"], "file_path": file_path, "page_count": meta["page_count"]}
+
+    # 공용 저장소에 올림 (이 PC 파일은 캐시로 남김)
+    if USE_STORAGE:
+        try:
+            upload_to_storage(dest_path)
+        except Exception as e:
+            remove_file(dest_path)
+            return send({"error": str(e)}, 502)
+
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute(
+                "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+                (get_user_id(), saved["file_name"], saved["file_path"]),
+            )
+            row = c.fetchone()
+    except Exception:
+        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
+        raise
+    return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
 
 
 # 임시 계약서 삭제 (취소/이탈 시)
@@ -388,20 +529,21 @@ def delete_preview_contract(token):
 # 계약서 업로드
 @app.route("/api/contracts", methods=["POST"])
 def add_contract():
-    file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
-    path = os.path.join(BASE_DIR, file_path)
+    saved, error_res = save_pdf()
+    if error_res:
+        return error_res
 
-    file_name, page_count, err = save_and_validate_pdf(path)
-    if err:
-        return send({"error": err[0]}, err[1])
-
-    with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute(
-            "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-            (get_user_id(), file_name, file_path),
-        )
-        row = c.fetchone()
-    return send({"id": row["id"], "file_name": row["file_name"], "page_count": page_count}, 201)
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute(
+                "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
+                (get_user_id(), saved["file_name"], saved["file_path"]),
+            )
+            row = c.fetchone()
+    except Exception:
+        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
+        raise
+    return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
 
 
 # 계약서 조회
@@ -410,7 +552,104 @@ def get_contract(contract_id):
     contract = find_contract(contract_id)
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract)})
+    return send({"id": contract["id"], "file_name": contract["file_name"], "page_count": count_pages(contract), "status": contract["status"]})
+
+
+# [계약서 분석]
+# 분석 흐름
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
+#   2) analysis_runner가 팀원 분석 코드(루트 폴더)로 분석 → contract_findings에 특약별 결과 저장,
+#      contracts.overall_level과 status='completed' (실패하면 status='failed', 이유는 서버 창에 출력)
+#   3) 앱은 아래 /analysis로 결과를 읽어서 보여줌
+#   ※ 분석 중에 서버를 끄거나 server.py를 고쳐 자동 재시작되면 그 분석은 '분석 중'으로 멈춤
+
+ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
+
+FINDING_COLUMNS = ["clause_no", "unit_index", "category_major", "category_minor", "level", "decided_by", "rule_id",
+                   "review_priority", "title", "body", "fix_suggestion", "target_clause", "target_summary",
+                   "evidence", "order_no", "extracted", "judgment_log"]
+JSON_COLUMNS = {"evidence", "extracted", "judgment_log"}
+
+
+# 뒤에서 분석 실행 (요청 처리와 별도 스레드, DB 연결도 따로)
+def run_analysis(contract):
+    contract_id = contract["id"]
+    with ANALYSIS_SLOTS:
+        try:
+            print("[분석 시작] 계약서", contract_id, contract["file_name"])
+            overall, rows = analysis_runner.analyze(full_path(contract))
+
+            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+            try:
+                with db, db.cursor() as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+                    c.execute("DELETE FROM contract_findings WHERE contract_id = %s", (contract_id,))
+                    sql = ("INSERT INTO contract_findings (contract_id, " + ", ".join(FINDING_COLUMNS) + ") VALUES (%s, "
+                           + ", ".join(["%s"] * len(FINDING_COLUMNS)) + ")")
+                    for row in rows:
+                        values = [Json(row[k]) if k in JSON_COLUMNS and row[k] is not None else row[k] for k in FINDING_COLUMNS]
+                        c.execute(sql, [contract_id] + values)
+                    c.execute("UPDATE contracts SET status = 'completed', overall_level = %s WHERE id = %s", (overall, contract_id))
+            finally:
+                db.close()
+            print("[분석 완료] 계약서", contract_id, "특약", len(rows), "개, 종합", overall)
+        except Exception as e:
+            print("[분석 실패] 계약서", contract_id, ":", e)
+            traceback.print_exc()
+            with conn.cursor() as c:
+                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+
+
+# 분석 요청
+@app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
+def analyze_contract(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    status = contract["status"]
+    if status in ("pending", "failed"):  # 처음 요청 또는 실패 후 다시 요청
+        missing = analysis_runner.missing_env()
+        if missing:
+            return send({"error": "AI 분석 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
+        status = "processing"
+        with conn.cursor() as c:
+            c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
+        threading.Thread(target=run_analysis, args=(contract,), daemon=True).start()
+    return send({"id": contract_id, "status": status})
+
+
+# 분석 결과
+@app.route("/api/contracts/<int:contract_id>/analysis", methods=["GET"])
+def get_contract_analysis(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "SELECT id, order_no, clause_no, level, title, body, fix_suggestion, target_clause, evidence "
+            "FROM contract_findings WHERE contract_id = %s ORDER BY order_no",
+            (contract_id,),
+        )
+        findings = c.fetchall()
+
+    counts = {"risk": 0, "caution": 0, "normal": 0}
+    for f in findings:
+        counts[f["level"]] += 1
+
+    # 종합 위험도 (없으면 특약 중 가장 높은 등급)
+    overall = contract["overall_level"]
+    if overall is None and findings:
+        overall = "risk" if counts["risk"] else ("caution" if counts["caution"] else "normal")
+
+    return send({
+        "id": contract_id,
+        "file_name": contract["file_name"],
+        "status": contract["status"],
+        "overall_level": overall,
+        "counts": counts,
+        "findings": findings,
+    })
 
 
 # 계약서 삭제
@@ -420,12 +659,9 @@ def delete_contract(contract_id):
     if contract is None:
         return send({"deleted": False})
 
-    page_count = count_pages(contract)
     with conn.cursor() as c:
         c.execute("DELETE FROM contracts WHERE id = %s", (contract_id,))
-    remove_file(full_path(contract))
-    for page in range(1, page_count + 1):
-        remove_file(preview_path(contract, page))
+    remove_pdf(contract)
     return send({"deleted": True})
 
 
@@ -435,17 +671,7 @@ def get_contract_page(contract_id, page):
     contract = find_contract(contract_id)
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-
-    png = preview_path(contract, page)
-    if not os.path.exists(png):
-        # 캐시 생성
-        with pymupdf.open(full_path(contract)) as pdf:
-            if page < 1 or page > pdf.page_count:
-                return send({"error": "없는 페이지예요"}, 404)
-            temp = png + "." + uuid.uuid4().hex + ".tmp"
-            pdf[page - 1].get_pixmap(dpi=144).save(temp, output="png")
-        os.replace(temp, png)
-    return send_file(png, mimetype="image/png")
+    return page_image(contract, page)
 
 
 # 원본 파일
@@ -455,6 +681,126 @@ def get_contract_file(contract_id):
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
     return send_file(full_path(contract), mimetype="application/pdf", download_name=contract["file_name"])
+
+
+# [등기부]
+
+# 등기부 찾기
+def find_registry(registry_id):
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT * FROM registries WHERE id = %s AND user_id = %s", (registry_id, get_user_id()))
+        return c.fetchone()
+
+
+# 연결할 계약서 번호 (내 계약서일 때만, 아니면 None)
+def my_contract_id(value):
+    if value is None or value == "":
+        return None
+    try:
+        contract = find_contract(int(value))
+    except (TypeError, ValueError):
+        return None
+    if contract is None:
+        return None
+    return contract["id"]
+
+
+def registry_info(row, page_count):
+    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count}
+
+
+# 등기부 목록 (최신순)
+@app.route("/api/registries", methods=["GET"])
+def get_registries():
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT id, contract_id, file_name, file_path FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        rows = c.fetchall()
+
+    result = []
+    for row in rows:
+        try:
+            page_count = count_pages(row)
+        except Exception:
+            page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
+        result.append(registry_info(row, page_count))
+    return send(result)
+
+
+# 등기부 업로드 (contract_id를 같이 보내면 그 계약서와 연결)
+@app.route("/api/registries", methods=["POST"])
+def add_registry():
+    saved, error_res = save_pdf()
+    if error_res:
+        return error_res
+
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute(
+                "INSERT INTO registries (user_id, contract_id, file_name, file_path) VALUES (%s, %s, %s, %s) RETURNING id, contract_id, file_name",
+                (get_user_id(), my_contract_id(request.form.get("contract_id")), saved["file_name"], saved["file_path"]),
+            )
+            row = c.fetchone()
+    except Exception:
+        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
+        raise
+    return send(registry_info(row, saved["page_count"]), 201)
+
+
+# 등기부 조회
+@app.route("/api/registries/<int:registry_id>", methods=["GET"])
+def get_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+    return send(registry_info(registry, count_pages(registry)))
+
+
+# 등기부 ↔ 계약서 연결 (body: {"contract_id": 번호 또는 null})
+@app.route("/api/registries/<int:registry_id>/contract", methods=["POST"])
+def link_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+
+    value = (request.get_json(silent=True) or {}).get("contract_id")
+    contract_id = my_contract_id(value)
+    if value not in (None, "") and contract_id is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    with conn.cursor() as c:
+        c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
+    return send({"id": registry_id, "contract_id": contract_id})
+
+
+# 등기부 삭제
+@app.route("/api/registries/<int:registry_id>", methods=["DELETE"])
+def delete_registry(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"deleted": False})
+
+    with conn.cursor() as c:
+        c.execute("DELETE FROM registries WHERE id = %s", (registry_id,))
+    remove_pdf(registry)
+    return send({"deleted": True})
+
+
+# 등기부 페이지 그림
+@app.route("/api/registries/<int:registry_id>/pages/<int:page>", methods=["GET"])
+def get_registry_page(registry_id, page):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+    return page_image(registry, page)
+
+
+# 등기부 원본 파일
+@app.route("/api/registries/<int:registry_id>/file", methods=["GET"])
+def get_registry_file(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+    return send_file(full_path(registry), mimetype="application/pdf", download_name=registry["file_name"])
 
 
 # 용량 초과
