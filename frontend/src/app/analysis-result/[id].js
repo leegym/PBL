@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
+import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
 import { isAnalyzing, LEVELS } from "../../constants/analysis";
@@ -65,22 +66,6 @@ function Finding(props) {
           {basis ? <InfoRow label="근거" text={basis} /> : null}
           {f.fix_suggestion ? <InfoRow label="수정 제안" text={f.fix_suggestion} /> : null}
         </View>
-      ) : null}
-    </View>
-  );
-}
-
-// 가운데 안내 칸 (분석 중 / 실패 등)
-function Notice(props) {
-  return (
-    <View style={[s.box, { padding: 24, alignItems: "center" }]}>
-      {props.loading ? <ActivityIndicator color={color.main} /> : <Ionicons name={props.icon} size={30} color={color.main} />}
-      <Text style={{ fontSize: 16, fontWeight: "bold", color: color.text, marginTop: 10 }}>{props.title}</Text>
-      {props.body ? <Text style={{ fontSize: 13, color: color.gray, marginTop: 6, textAlign: "center", lineHeight: 20 }}>{props.body}</Text> : null}
-      {props.button ? (
-        <TouchableOpacity style={[s.button, { marginTop: 16, paddingHorizontal: 28 }]} onPress={props.onPress}>
-          <Text style={s.buttonText}>{props.button}</Text>
-        </TouchableOpacity>
       ) : null}
     </View>
   );

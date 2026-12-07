@@ -5,9 +5,28 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api } from "../constants/api";
-import { isAnalyzing, statusName } from "../constants/analysis";
+import { isAnalyzed, isAnalyzing, statusName } from "../constants/analysis";
+import { day, text, won } from "../constants/format";
 import { color, s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
+
+const CAMPUS = { gajwa: "가좌캠퍼스", chilam: "칠암캠퍼스" };
+const ROOM_TYPE = { one_room: "원룸", two_room: "투룸", officetel: "오피스텔", etc: "기타" };
+
+// 내 집 정보 한 칸 → 보여 줄 글자
+function homeValue(home, key) {
+  if (!home) return "-";
+  const value = home[key];
+  if (key === "campus") return CAMPUS[value] || "-";
+  if (key === "room_type") return ROOM_TYPE[value] || "-";
+  if (key === "area_m2") return value ? parseFloat(value) + "㎡" : "-";
+  if (key === "deposit" || key === "monthly_rent" || key === "maintenance_fee") return won(value);
+  if (key === "rent_pay_day") return value ? "매월 " + value + "일" : "-";
+  if (key === "lease_start" || key === "lease_end" || key === "move_in_date") return day(value);
+  if (key === "move_in_reported") return value ? "했어요" : "아직 안 했어요";
+  if (key === "contract_id") return value ? text(home.contract_file_name) : "-";
+  return text(value);
+}
 
 const groups = [
   {
@@ -45,7 +64,7 @@ const groups = [
 function AnalysisCard(props) {
   const item = props.item;
   const analyzing = isAnalyzing(item.status);
-  const done = item.status === "completed";
+  const done = isAnalyzed(item.status);
 
   let right = null;
   if (analyzing) {
@@ -67,7 +86,7 @@ function AnalysisCard(props) {
 
   return (
     <TouchableOpacity style={[s.box, { padding: 14, marginBottom: 10 }]}
-      onPress={function () { router.push("/analysis-result/" + item.id); }}>
+      onPress={function () { router.push("/contract-info/" + item.id); }}>
       <View style={s.row}>
         <Ionicons name="document-text-outline" size={18} color={color.text} />
         <Text style={{ flex: 1, fontSize: 14, fontWeight: "bold", color: color.text, marginLeft: 6 }} numberOfLines={1}>{item.file_name}</Text>
@@ -82,13 +101,15 @@ function AnalysisCard(props) {
 }
 
 export default function MyPage() {
-  const { user, isLoggedIn, logout } = useAuth();
+  const { user, isLoggedIn, logout, requireAuth } = useAuth();
   const [analyses, setAnalyses] = useState([]); // 분석 요청한 계약서
+  const [home, setHome] = useState(null); // 내 집 정보 (계약서 분석하면 자동으로 채워짐)
   const analyzingRef = useRef(false);
 
   async function loadAnalyses() {
     if (!isLoggedIn) {
       setAnalyses([]);
+      setHome(null);
       return;
     }
     try {
@@ -97,6 +118,8 @@ export default function MyPage() {
       const requested = list.filter(function (item) { return item.status && item.status !== "pending"; });
       analyzingRef.current = requested.some(function (item) { return isAnalyzing(item.status); });
       setAnalyses(requested);
+      const current = await api("/api/residences/current");
+      setHome(current && current.id ? current : null);
     } catch (e) {
       console.log("분석 현황 불러오기 실패:", e.message);
     }
@@ -171,7 +194,7 @@ export default function MyPage() {
               <Text style={[s.sectionTitle, { fontSize: 15, marginLeft: 6 }]}>파일별 분석 진행 현황</Text>
             </View>
             {analyses.length === 0 ? (
-              <Text style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>분석을 요청한 파일이 없어요. 계약서 미리보기에서 '분석하기'를 눌러 보세요.</Text>
+              <Text style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>{"분석을 요청한 파일이 없어요. 계약서 미리보기에서 '분석하기'를 눌러 보세요."}</Text>
             ) : null}
             {analyses.map(function (item) {
               return <AnalysisCard key={item.id} item={item} />;
@@ -196,10 +219,22 @@ export default function MyPage() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 12, color: color.gray }}>지금 사는 집</Text>
-            <Text style={{ fontSize: 16, fontWeight: "bold", color: color.text, marginTop: 2 }}>
-              등록된 집이 없어요
+            <Text style={{ fontSize: 16, fontWeight: "bold", color: color.text, marginTop: 2 }} numberOfLines={2}>
+              {home ? home.address : "등록된 집이 없어요"}
             </Text>
+            {!home && isLoggedIn ? (
+              <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서를 분석하면 자동으로 채워져요</Text>
+            ) : null}
           </View>
+          {/* 수정 / 직접 입력 */}
+          <TouchableOpacity
+            onPress={function () {
+              if (requireAuth("내 집 정보")) router.push("/home-edit");
+            }}
+            style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: color.main, marginLeft: 8 }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: "bold", color: color.main }}>{home ? "수정" : "직접 입력"}</Text>
+          </TouchableOpacity>
         </View>
 
         {groups.map(function (group) {
@@ -213,7 +248,7 @@ export default function MyPage() {
                   <View key={row.key} style={[s.listItem, s.row, { paddingVertical: 12 }]}>
                     <Text style={{ width: 100, fontSize: 14, color: color.gray }}>{row.label}</Text>
                     <Text style={{ flex: 1, fontSize: 14, color: color.text, textAlign: "right" }}>
-                      -
+                      {homeValue(home, row.key)}
                     </Text>
                   </View>
                 );

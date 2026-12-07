@@ -18,7 +18,8 @@ from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
 
-import analysis_runner  # 계약서 AI 분석 연결
+import analysis_runner  # 계약서 AI 분석 (지금은 분석하기에 연결 안 함)
+import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
 
 # DB 연결
 load_dotenv()
@@ -570,12 +571,39 @@ def get_contract(contract_id):
 
 
 # [계약서 분석]
-# 분석 흐름
-#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
-#   2) analysis_runner가 팀원 분석 코드(루트 폴더)로 분석 → contract_findings에 특약별 결과 저장,
-#      contracts.overall_level과 status='completed' (실패하면 status='failed', 이유는 서버 창에 출력)
-#   3) 앱은 아래 /analysis로 결과를 읽어서 보여줌
-#   ※ 분석 중에 서버를 끄거나 server.py를 고쳐 자동 재시작되면 그 분석은 '분석 중'으로 멈춤
+# 지금 "분석하기"는 계약서 읽기(OCR·파싱)만 함
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 읽기 시작
+#   2) parse_runner가 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간 등 저장,
+#      마이페이지 '내 집 정보'(residences) 자동 채움, status는 'completed'(계약일 못 읽으면 'waiting_input')
+#      실패하면 status='failed' (이유는 서버 창에 출력)
+#   3) 앱은 아래 /parsed로 읽은 내용을, /api/residences/current로 내 집 정보를 보여줌
+#   ※ 읽는 중에 서버를 끄거나 .py 파일이 바뀌어 자동 재시작되면 그 계약서는 '분석 중'으로 멈춤
+# AI 위험 분석(run_analysis, /analysis)은 코드만 남겨 둠 (나중에 다시 연결)
+
+PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr가 무거워서 1개씩)
+
+
+# 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
+def run_parse(contract):
+    contract_id = contract["id"]
+    with PARSE_SLOTS:
+        try:
+            print("[읽기 시작] 계약서", contract_id, contract["file_name"])
+            markdown, data = parse_runner.read_document(full_path(contract), "contract")
+
+            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+            try:
+                with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+                    status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
+            finally:
+                db.close()
+            print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보", "채움" if reason is None else "못 채움(" + reason + ")")
+        except Exception as e:
+            print("[읽기 실패] 계약서", contract_id, ":", e)
+            traceback.print_exc()
+            with conn.cursor() as c:
+                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+
 
 ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
 
@@ -613,7 +641,7 @@ def run_analysis(contract):
                 c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
 
 
-# 분석 요청
+# 분석 요청 (지금은 계약서 읽기)
 @app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
 def analyze_contract(contract_id):
     contract = find_contract(contract_id)
@@ -622,14 +650,142 @@ def analyze_contract(contract_id):
 
     status = contract["status"]
     if status in ("pending", "failed"):  # 처음 요청 또는 실패 후 다시 요청
-        missing = analysis_runner.missing_env()
-        if missing:
-            return send({"error": "AI 분석 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
+        problem = parse_runner.setup_problem()
+        if problem:
+            return send({"error": problem}, 503)
         status = "processing"
         with conn.cursor() as c:
             c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
-        threading.Thread(target=run_analysis, args=(contract,), daemon=True).start()
+        threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
     return send({"id": contract_id, "status": status})
+
+
+# 계약서에서 읽은 내용
+@app.route("/api/contracts/<int:contract_id>/parsed", methods=["GET"])
+def get_contract_parsed(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+
+    # 이 계약서로 채운 내 집 정보 (없으면 None)
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("SELECT id, address, is_current FROM residences WHERE user_id = %s AND contract_id = %s ORDER BY id DESC LIMIT 1",
+                  (get_user_id(), contract_id))
+        home = c.fetchone()
+
+    return send({
+        "id": contract_id,
+        "file_name": contract["file_name"],
+        "status": contract["status"],
+        "contract_date": contract["contract_date"],
+        "deposit": contract["deposit"],
+        "monthly_rent": contract["monthly_rent"],
+        "lease_start": contract["lease_start"],
+        "lease_end": contract["lease_end"],
+        "property_address": contract["property_address"],
+        "details": contract["structured_text"] or {},  # 채희 님 코드가 뽑은 항목 전체 (계약구분, 면적, 특약사항 …)
+        "residence": home,
+        # 내 집 정보를 못 채운 이유 (예: "월세 금액을 읽지 못해서")
+        "home_problem": None if home else parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
+    })
+
+
+# 내 집 정보 (지금 사는 집, 없으면 null)
+def current_residence():
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "SELECT r.*, c.file_name AS contract_file_name FROM residences r "
+            "LEFT JOIN contracts c ON c.id = r.contract_id "
+            "WHERE r.user_id = %s AND r.is_current ORDER BY r.id DESC LIMIT 1",
+            (get_user_id(),),
+        )
+        return c.fetchone()
+
+
+@app.route("/api/residences/current", methods=["GET"])
+def get_current_residence():
+    return send(current_residence())
+
+
+# "보증금" → "보증금은", "월세" → "월세는" (받침 따라 은/는)
+def topic(word):
+    code = ord(word[-1]) - 0xAC00
+    return word + ("은" if 0 <= code < 11172 and code % 28 else "는")
+
+
+# 내 집 정보 입력값 검사 → (DB에 넣을 값, 오류 문구)
+def residence_input(body):
+    def number(name, label, whole=True, low=0, high=2147483647):
+        value = body.get(name)
+        if value is None or str(value).strip() == "":
+            return None
+        try:
+            n = float(str(value).replace(",", "").strip())
+        except ValueError:
+            raise ValueError(topic(label) + " 숫자로 적어 주세요")
+        if whole:
+            n = int(n)
+        if n < low or n > high:
+            raise ValueError(topic(label) + " " + str(low) + "~" + format(high, ",") + " 사이로 적어 주세요")
+        return n
+
+    def day(name, label):
+        value = (body.get(name) or "").strip()
+        if not value:
+            return None
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise ValueError(topic(label) + " 2026-07-20처럼 적어 주세요")
+
+    try:
+        address = (body.get("address") or "").strip()
+        if not address:
+            raise ValueError("주소를 적어 주세요")
+        values = {
+            "address": address,
+            "dong": (body.get("dong") or "").strip() or parse_runner.dong_of(address),
+            "campus": body.get("campus") if body.get("campus") in ("gajwa", "chilam") else None,
+            "room_type": body.get("room_type") if body.get("room_type") in ("one_room", "two_room", "officetel", "etc") else None,
+            "area_m2": number("area_m2", "전용 면적", whole=False, high=9999.99),
+            "deposit": number("deposit", "보증금") or 0,
+            "monthly_rent": number("monthly_rent", "월세"),
+            "maintenance_fee": number("maintenance_fee", "관리비") or 0,
+            "rent_pay_day": number("rent_pay_day", "월세 내는 날", low=1, high=31),
+            "lease_start": day("lease_start", "계약 시작일"),
+            "lease_end": day("lease_end", "계약 종료일"),
+            "move_in_date": day("move_in_date", "입주일"),
+            "move_in_reported": bool(body.get("move_in_reported")),
+        }
+        if values["monthly_rent"] is None:
+            raise ValueError("월세를 적어 주세요 (전세면 0)")
+        if not values["lease_start"] or not values["lease_end"]:
+            raise ValueError("계약 시작일과 종료일을 적어 주세요")
+        if values["lease_end"] <= values["lease_start"]:
+            raise ValueError("계약 종료일은 시작일보다 뒤여야 해요")
+        return values, None
+    except ValueError as e:
+        return None, str(e)
+
+
+# 내 집 정보 직접 입력·수정 (지금 사는 집이 있으면 고치고, 없으면 새로 만듦)
+@app.route("/api/residences/current", methods=["PUT"])
+def save_current_residence():
+    values, problem = residence_input(request.get_json(silent=True) or {})
+    if problem:
+        return send({"error": problem}, 400)
+
+    names = list(values)
+    home = current_residence()
+    with conn.cursor() as c:
+        if home:
+            c.execute("UPDATE residences SET " + ", ".join(name + " = %s" for name in names) + " WHERE id = %s",
+                      [values[name] for name in names] + [home["id"]])
+        else:
+            c.execute("INSERT INTO residences (user_id, " + ", ".join(names) + ", is_current) VALUES (%s, "
+                      + ", ".join(["%s"] * len(names)) + ", true)",
+                      [get_user_id()] + [values[name] for name in names])
+    return send(current_residence())
 
 
 # 분석 결과
