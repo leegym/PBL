@@ -14,7 +14,7 @@ from psycopg2.extras import Json, execute_values
 load_dotenv()
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
-DATABASE_URL = os.getenv("DATABASE_URL")  
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 client = genai.Client(api_key=GOOGLE_API_KEY)
 
@@ -242,6 +242,7 @@ def judge_clause(target_id: str, clause_text: str) -> dict | None:
         "form_values": form_values
     }
 
+
 #~~~~~~~~~~DB 저장하는 부분~~~~~~~~~~~~~~
 LEVEL_MAP = {
     "위험": "risk",
@@ -258,6 +259,78 @@ def _parse_target_id(target_id: str, fallback_idx: int) -> tuple[int, int]:
     return fallback_idx, 1
 
 
+def select_contract_id_from_db(conn) -> int:
+    """
+    DB의 contracts 테이블에 올라온 계약서 목록을 조회해 출력하고,
+    사용자가 선택한 contract_id를 반환합니다.
+    """
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT id, file_name, status, created_at
+            FROM contracts
+            ORDER BY id DESC
+        """)
+        rows = cur.fetchall()
+
+    if not rows:
+        raise ValueError("DB의 contracts 테이블에 저장된 계약서가 없습니다.")
+
+    print("\n=== DB에 등록된 계약서 목록 ===")
+    valid_ids = set()
+    for cid, file_name, status, created_at in rows:
+        valid_ids.add(cid)
+        print(f"  [ID: {cid}] 파일명: {file_name} | 상태: {status} | 등록일: {created_at}")
+
+    latest_id = rows[0][0]
+    while True:
+        user_input = input(f"\n분석할 계약서 ID를 입력하세요 (엔터 시 최신 ID={latest_id} 선택): ").strip()
+        if not user_input:
+            return latest_id
+        if user_input.isdigit() and int(user_input) in valid_ids:
+            return int(user_input)
+        print("목록에 있는 올바른 계약서 ID 숫자를 입력해 주세요.")
+
+
+def fetch_special_terms_from_db(conn, contract_id: int) -> list[tuple[str, str]]:
+    """
+    contracts 테이블에서 해당 contract_id의 structured_text JSON을 읽어
+    '특약사항' (또는 'special_terms') 목록을 [(target_id, text), ...] 형태로 반환합니다.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT structured_text FROM contracts WHERE id = %s",
+            (contract_id,)
+        )
+        row = cur.fetchone()
+
+    if not row:
+        raise ValueError(f"contracts 테이블에 id={contract_id} 데이터가 존재하지 않습니다.")
+
+    structured_text = row[0]
+    if not structured_text:
+        return []
+
+    if isinstance(structured_text, str):
+        structured_text = json.loads(structured_text)
+
+    # 실제 DB에 저장된 키('특약사항')를 우선 조회하고, 없으면 'special_terms' 확인
+    special_terms = structured_text.get("특약사항") or structured_text.get("special_terms") or []
+    indexed_inputs = []
+
+    for idx, term in enumerate(special_terms, start=1):
+        if isinstance(term, dict):
+            clause_no = term.get("no", idx)
+            clause_text = (term.get("text") or "").strip()
+        else:
+            clause_no = idx
+            clause_text = str(term).strip()
+
+        if clause_text:
+            indexed_inputs.append((f"T{int(clause_no):02d}", clause_text))
+
+    return indexed_inputs
+
+
 def save_rule_results_to_db(
     conn,
     contract_id: int,
@@ -271,7 +344,6 @@ def save_rule_results_to_db(
 
     valid_results = [r for r in results if r is not None]
 
-#형님이 물어보셨던 부분 여깃어요~!
     for order_no, item in enumerate(valid_results, start=1):
         raw_grade = item.get("grade")
         if not raw_grade or raw_grade not in LEVEL_MAP:
@@ -369,31 +441,32 @@ def save_rule_results_to_db(
 
 
 if __name__ == "__main__":
-    sample_inputs = [
-        "차임 연체가 1기에 달한 경우 임대인은 독촉 절차 없이 임차인에게 즉시 퇴거를 요구할 수 있다.", 
-        "월세 연체 시 연체액에 연 15%의 이자를 더하여 보증금에서 공제할 수 있다.", 
-        "수리가 필요한 때에는 임차인이 지체 없이 임대인에게 통지한다.",
-        "임차인이 중개보수를 지급하지 아니하는 경우 임대인은 계약갱신을 거절할 수 있다.",
-        "임차주택 실내에서는 흡연을 금지하기로 한다.",
-        "임차인은 임대인의 요청이 있으면 계약 이행 확인서를 작성하여 제출하며, 그 기재 내용은 임대인이 정한다."
-    ]
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL 환경변수가 설정되지 않았습니다.")
 
-    indexed_inputs = [(f"T{idx:02d}", text) for idx, text in enumerate(sample_inputs, 1)]
-    clause_text_map = dict(indexed_inputs)
+    conn = psycopg2.connect(DATABASE_URL)
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        results = list(executor.map(
-            lambda item: judge_clause(item[0], item[1]),
-            indexed_inputs
-        ))
+    try:
+        # 1. DB에 올라온 계약서 목록을 보여주고 분석할 contract_id 선택
+        target_contract_id = select_contract_id_from_db(conn)
 
-    print(json.dumps(results, ensure_ascii=False, indent=2))
+        # 2. 선택한 계약서의 DB(contracts.structured_text)에서 특약 목록 불러오기
+        indexed_inputs = fetch_special_terms_from_db(conn, target_contract_id)
+        if not indexed_inputs:
+            print(f"contract_id={target_contract_id}에 분석할 특약이 없습니다.")
+        else:
+            clause_text_map = dict(indexed_inputs)
 
-    if DATABASE_URL:
-        target_contract_id = 1
-        conn = psycopg2.connect(DATABASE_URL)
-        try:
-            # 규칙 판정 결과 저장 실행
+            # 3. 규칙표 기반 특약 판정 실행
+            with ThreadPoolExecutor(max_workers=5) as executor:
+                results = list(executor.map(
+                    lambda item: judge_clause(item[0], item[1]),
+                    indexed_inputs
+                ))
+
+            print(json.dumps(results, ensure_ascii=False, indent=2))
+
+            # 4. 규칙 판정 결과 DB 저장 실행
             saved_count = save_rule_results_to_db(
                 conn=conn,
                 contract_id=target_contract_id,
@@ -401,6 +474,6 @@ if __name__ == "__main__":
                 clause_texts=clause_text_map,
                 replace_existing=True,
             )
-            print(f"DB(contract_findings)에 규칙 판정 결과 {saved_count}건이 저장되었습니다.")
-        finally:
-            conn.close()
+            print(f"DB(contract_findings)에 contract_id={target_contract_id}의 규칙 판정 결과 {saved_count}건이 저장되었습니다.")
+    finally:
+        conn.close()
