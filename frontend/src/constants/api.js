@@ -31,7 +31,7 @@ export function setCommonUserId(id) {
 }
 
 // API 요청
-export async function api(path, method, body) {
+export async function api(path, method, body, timeout) {
     if (method === undefined) {
         method = "GET";
     }
@@ -53,10 +53,7 @@ export async function api(path, method, body) {
         options.body = JSON.stringify(body);
     }
 
-    let waitTime = 8000;
-    if (isFile) {
-        waitTime = 60000;
-    }
+    let waitTime = timeout || (isFile ? 60000 : 8000);
     const controller = new AbortController();
     const timer = setTimeout(function() {
         controller.abort();

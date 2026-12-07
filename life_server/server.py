@@ -2,11 +2,20 @@
 import io
 import os
 import re
+import sys
 import json
 import time
+import shutil
+import tempfile
 import threading
 import traceback
+import unicodedata
 import uuid
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -324,7 +333,7 @@ def save_pdf():
         return None, send({"error": "파일이 없어요"}, 400)
 
     # 원래 이름
-    file_name = request.form.get("name") or file.filename
+    file_name = unicodedata.normalize("NFC", request.form.get("name") or file.filename)
 
     # PDF만
     if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
@@ -442,7 +451,7 @@ def preview_contract(kind):
     if file is None or file.filename == "":
         return send({"error": "파일이 없어요"}, 400)
 
-    file_name = request.form.get("name") or file.filename
+    file_name = unicodedata.normalize("NFC", request.form.get("name") or file.filename)
     if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
         return send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
 
@@ -486,13 +495,103 @@ def get_preview_contract_page(kind, token, page):
     return send_file(io.BytesIO(png_bytes), mimetype="image/png")
 
 
-# 임시 파일 확정 저장 (완료 버튼) → 공용 저장소 + DB
+OCR_LOCK = threading.Lock()
+REGISTRY_OCR_REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"]
+
+
+def missing_registry_ocr_env():
+    load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+    return [name for name in REGISTRY_OCR_REQUIRED_ENV if not (os.getenv(name) or "").strip()]
+
+
+# 뒤에서 OCRfinally_최종으로 등기부 내용 추출 후 해당 registries 행 UPDATE
+def run_registry_ocr(registry_id, pdf_full_path, file_name):
+    temp_dir = tempfile.mkdtemp(prefix="doc_hash_")
+    try:
+        print("[등기부 OCR 시작] ID:", registry_id, file_name)
+        import OCRfinally_최종 as ocr_mod
+
+        raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
+        with OCR_LOCK:
+            masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
+        markdown_content = ocr_mod.parse_to_markdown_from_images(masked_images)
+        data = ocr_mod.solar_organize(markdown_content, doc_type="registry")
+
+        issued_dt = ocr_mod.parse_single_date(data.get("발급일"))
+        prop_addr = data.get("표제부_도로명주소") or data.get("표제부_주소")
+
+        owners = data.get("소유자_목록") or []
+        owner_hashes = [o["소유자이름"] for o in owners if o.get("소유자이름")]
+        owner_name_str = ", ".join(owner_hashes) if owner_hashes else None
+
+        mortgages = data.get("근저당_채권최고액_목록") or []
+        mortgage_total = max(0, sum(ocr_mod.parse_krw(m.get("채권최고액")) or 0 for m in mortgages))
+
+        risks = data.get("갑구_위험권리") or {}
+        risk_keys = ["가압류", "압류", "경매개시결정", "가처분", "가등기", "예고등기"]
+        has_seizure = any(risks.get(k) for k in risk_keys)
+        has_trust = bool((data.get("신탁등기") or {}).get("신탁등기_여부", False))
+
+        db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+        try:
+            with db, db.cursor() as c:
+                c.execute(
+                    """
+                    UPDATE registries
+                       SET raw_text = %s,
+                           structured_text = %s,
+                           property_address = %s,
+                           issued_at = %s,
+                           owner_name = %s,
+                           mortgage_total = %s,
+                           has_seizure = %s,
+                           has_trust = %s,
+                           status = 'completed'
+                     WHERE id = %s
+                    """,
+                    (
+                        markdown_content,
+                        Json(data),
+                        prop_addr,
+                        issued_dt,
+                        owner_name_str,
+                        mortgage_total,
+                        has_seizure,
+                        has_trust,
+                        registry_id,
+                    ),
+                )
+        finally:
+            db.close()
+        print(f"[등기부 OCR 완료] ID: {registry_id} / 소유자해시: {owner_name_str} / 근저당합계: {mortgage_total:,}원")
+    except Exception as e:
+        print(f"[등기부 OCR 실패] ID: {registry_id} :", e)
+        traceback.print_exc()
+        try:
+            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+            try:
+                with db, db.cursor() as c:
+                    c.execute("UPDATE registries SET status = 'failed' WHERE id = %s", (registry_id,))
+            finally:
+                db.close()
+        except Exception:
+            pass
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+# 임시 파일 확정 저장 (완료 버튼) → 즉시 저장 후 화면 복귀, 등기부 OCR은 백그라운드 처리
 @app.route(PREVIEW_KIND_PATH + "/<token>/confirm", methods=["POST"])
 def confirm_preview_contract(kind, token):
     pdf_path, meta = find_preview(kind, token)
     if pdf_path is None:
         label = "등기부" if kind == "registries" else "계약서"
         return send({"error": "만료되었거나 없는 임시 " + label + "예요"}, 404)
+
+    if kind == "registries":
+        missing = missing_registry_ocr_env()
+        if missing:
+            return send({"error": "등기부 OCR 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
 
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     dest_path = os.path.join(BASE_DIR, file_path)
@@ -511,23 +610,24 @@ def confirm_preview_contract(kind, token):
             return send({"error": str(e)}, 502)
 
     try:
-        with conn.cursor(cursor_factory=RealDictCursor) as c:
-            if kind == "registries":
+        if kind == "registries":
+            with conn.cursor() as c:
                 c.execute(
-                    "INSERT INTO registries (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, contract_id, file_name",
+                    "INSERT INTO registries (user_id, file_name, file_path, status) VALUES (%s, %s, %s, 'processing') RETURNING id",
                     (get_user_id(), saved["file_name"], saved["file_path"]),
                 )
-                row = c.fetchone()
-                return send(registry_info(row, saved["page_count"]), 201)
-            c.execute(
-                "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id, file_name",
-                (get_user_id(), saved["file_name"], saved["file_path"]),
-            )
-            row = c.fetchone()
+                registry_id = c.fetchone()[0]
+            threading.Thread(target=run_registry_ocr, args=(registry_id, dest_path, saved["file_name"]), daemon=True).start()
+        else:
+            with conn.cursor() as c:
+                c.execute(
+                    "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s)",
+                    (get_user_id(), saved["file_name"], saved["file_path"]),
+                )
     except Exception:
         remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
         raise
-    return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
+    return send({"saved": True}, 201)
 
 
 # 임시 파일 삭제 (취소/이탈 시)
@@ -738,26 +838,6 @@ def get_registries():
             page_count = 0  # 파일 하나를 못 찾아도 목록은 보여줌
         result.append(registry_info(row, page_count))
     return send(result)
-
-
-# 등기부 업로드 (contract_id를 같이 보내면 그 계약서와 연결)
-@app.route("/api/registries", methods=["POST"])
-def add_registry():
-    saved, error_res = save_pdf()
-    if error_res:
-        return error_res
-
-    try:
-        with conn.cursor(cursor_factory=RealDictCursor) as c:
-            c.execute(
-                "INSERT INTO registries (user_id, contract_id, file_name, file_path) VALUES (%s, %s, %s, %s) RETURNING id, contract_id, file_name",
-                (get_user_id(), my_contract_id(request.form.get("contract_id")), saved["file_name"], saved["file_path"]),
-            )
-            row = c.fetchone()
-    except Exception:
-        remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
-        raise
-    return send(registry_info(row, saved["page_count"]), 201)
 
 
 # 등기부 조회

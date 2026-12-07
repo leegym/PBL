@@ -143,7 +143,7 @@ export default function Upload() {
     }
     setSaving(true);
     try {
-      await api(base + "/preview/" + contract.token + "/confirm", "POST");
+      await api(base + "/preview/" + contract.token + "/confirm", "POST", undefined, 30000);
       confirmedRef.current = true;
       draftTokenRef.current = null;
       router.back();
@@ -198,7 +198,7 @@ export default function Upload() {
       <View style={{ padding: 16 }}>
         <TouchableOpacity style={[s.button, (!contract || uploading || saving) && { opacity: 0.4 }]} disabled={!contract || uploading || saving}
           onPress={confirmSave}>
-          <Text style={s.buttonText}>{saving ? "저장 중…" : "완료"}</Text>
+          <Text style={s.buttonText}>{saving ? (isRegistry ? "등기부 저장 중…" : "계약서 저장 중…") : "완료"}</Text>
         </TouchableOpacity>
       </View>
       <BottomBar />

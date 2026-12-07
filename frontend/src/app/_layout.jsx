@@ -73,7 +73,6 @@ function RootNavigator() {
         <Stack.Screen name="signup" />
         <Stack.Screen name="index" options={{ animation: "none" }} />
         <Stack.Screen name="life" options={{ animation: "none" }} />
-        <Stack.Screen name="chat" options={{ animation: "none" }} />
         <Stack.Screen name="community" options={{ animation: "none" }} />
         <Stack.Screen name="mypage" options={{ animation: "none" }} />
       </Stack>
