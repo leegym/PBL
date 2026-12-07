@@ -99,7 +99,7 @@ export default function Registry() {
         selectedId={contractId}
         onAdd={function () { goUpload("contract"); }}
         onSelect={function (item) { toggle(setContractId, item.id); }}
-        onOpen={function (item) { router.push("/contract/" + item.id); }}
+        onOpen={function (item) { router.push("/contract/" + item.id + "?from=registry"); }}
       />
 
       <View style={{ height: 1, backgroundColor: color.line, marginHorizontal: 16 }} />

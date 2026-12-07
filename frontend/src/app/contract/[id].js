@@ -12,6 +12,7 @@ import { color, s } from "../../constants/styles";
 export default function ContractScreen() {
   const params = useLocalSearchParams();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const hideAnalyze = params.from === "registry";
 
   const [contract, setContract] = useState(null);
   const [error, setError] = useState("");
@@ -87,9 +88,11 @@ export default function ContractScreen() {
     }
     headerButtons = (
       <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <TouchableOpacity onPress={analyze} style={{ backgroundColor: color.main, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, marginRight: 8 }}>
-          <Text style={{ fontSize: 12, fontWeight: "bold", color: "#fff" }}>{label}</Text>
-        </TouchableOpacity>
+        {!hideAnalyze ? (
+          <TouchableOpacity onPress={analyze} style={{ backgroundColor: color.main, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, marginRight: 8 }}>
+            <Text style={{ fontSize: 12, fontWeight: "bold", color: "#fff" }}>{label}</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity onPress={remove} style={{ padding: 4 }}>
           <Ionicons name="trash-outline" size={21} color={color.text} />
         </TouchableOpacity>
