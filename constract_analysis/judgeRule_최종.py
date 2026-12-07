@@ -14,7 +14,7 @@ from psycopg2.extras import Json, execute_values
 load_dotenv()
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
-DATABASE_URL = os.getenv("DATABASE_URL")  # 예: postgresql://postgres:1234@localhost:5432/pbl_db
+DATABASE_URL = os.getenv("DATABASE_URL")  
 
 client = genai.Client(api_key=GOOGLE_API_KEY)
 
@@ -242,10 +242,7 @@ def judge_clause(target_id: str, clause_text: str) -> dict | None:
         "form_values": form_values
     }
 
-
-# ==============================================================================
-# DB 저장 로직 (contract_findings 테이블 명세 및 DB 규칙 반영)
-# ==============================================================================
+#~~~~~~~~~~DB 저장하는 부분~~~~~~~~~~~~~~
 LEVEL_MAP = {
     "위험": "risk",
     "주의": "caution",
@@ -274,6 +271,7 @@ def save_rule_results_to_db(
 
     valid_results = [r for r in results if r is not None]
 
+#형님이 물어보셨던 부분 여깃어요~!
     for order_no, item in enumerate(valid_results, start=1):
         raw_grade = item.get("grade")
         if not raw_grade or raw_grade not in LEVEL_MAP:
@@ -391,26 +389,11 @@ if __name__ == "__main__":
 
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
-    # DATABASE_URL 환경변수가 설정된 경우 DB에 저장 실행
     if DATABASE_URL:
         target_contract_id = 1
         conn = psycopg2.connect(DATABASE_URL)
         try:
-            # 1. 외래키(FK) 에러 방지를 위해 테스트용 임시 회원(1번)과 임시 계약서(1번) 먼저 생성
-            with conn:
-                with conn.cursor() as cur:
-                    cur.execute("""
-                        INSERT INTO users (id, email, password_hash, provider, nickname, campus)
-                        VALUES (1, 'test@example.com', 'dummy_hash', 'local', '테스터', 'gajwa')
-                        ON CONFLICT (id) DO NOTHING;
-                    """)
-                    cur.execute("""
-                        INSERT INTO contracts (id, user_id, file_name, file_path, status)
-                        VALUES (1, 1, 'test_contract.pdf', '/tmp/test_contract.pdf', 'processing')
-                        ON CONFLICT (id) DO NOTHING;
-                    """)
-
-            # 2. 규칙 판정 결과 저장 실행
+            # 규칙 판정 결과 저장 실행
             saved_count = save_rule_results_to_db(
                 conn=conn,
                 contract_id=target_contract_id,
