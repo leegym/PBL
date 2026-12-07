@@ -157,7 +157,7 @@ export default function ListingsScreen() {
 
       {/* 정렬 필터 바 */}
       <View style={styles.sortBar}>
-        <Text style={styles.postCountText}>총 {listings.length}개의 매물</Text>
+        <Text style={styles.postCountText} numberOfLines={1}>총 {listings.length}개의 매물</Text>
 
         <View style={styles.sortButtonGroup}>
           <TouchableOpacity
@@ -179,6 +179,7 @@ export default function ListingsScreen() {
               }
             />
             <Text
+              numberOfLines={1}
               style={[
                 styles.sortText,
                 listingPriceSort === 'none' && listingCampus === 'all' && styles.sortTextActive,
@@ -198,11 +199,14 @@ export default function ListingsScreen() {
               size={12}
               color={listingCampus !== 'all' ? '#C62917' : '#A6A6A6'}
             />
-            <Text style={[styles.sortText, listingCampus !== 'all' && styles.sortTextActive]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.sortText, listingCampus !== 'all' && styles.sortTextActive]}
+            >
               {listingCampus === 'gajwa'
-                ? '캠퍼스: 가좌동'
+                ? '가좌동'
                 : listingCampus === 'chilam'
-                ? '캠퍼스: 칠암동'
+                ? '칠암동'
                 : '캠퍼스'}
             </Text>
           </TouchableOpacity>
@@ -223,7 +227,10 @@ export default function ListingsScreen() {
               size={12}
               color={listingPriceSort !== 'none' ? '#C62917' : '#A6A6A6'}
             />
-            <Text style={[styles.sortText, listingPriceSort !== 'none' && styles.sortTextActive]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.sortText, listingPriceSort !== 'none' && styles.sortTextActive]}
+            >
               {listingPriceSort === 'desc'
                 ? '비용 높은순'
                 : listingPriceSort === 'asc'
@@ -306,9 +313,12 @@ const styles = StyleSheet.create({
   },
   sortBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    rowGap: 6,
+    columnGap: 8,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     backgroundColor: '#FAFAFA',
     borderBottomWidth: 1,
@@ -318,22 +328,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#737373',
     fontWeight: '500',
+    flexShrink: 0,
   },
   sortButtonGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   sortChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E6E6E6',
+    flexShrink: 0,
   },
   sortChipActive: {
     backgroundColor: '#FDF2F0',
