@@ -176,7 +176,46 @@ COLUMNS = ["contract_id", "clause_no", "unit_index", "category_major", "category
 JSON_COLUMNS = {"evidence", "case_refs", "extracted"}
 
 
-# 규칙표 행(팀원 함수: 그 계약의 기존 결과를 지우고 넣음)과 RAG·실패 행을 한 트랜잭션으로 저장
+# 규칙표 행에 검사·검증을 통과한 LLM 보충을 덮어씀 (팀원 함수가 넣은 직후, 같은 트랜잭션에서)
+# title ← 요약(headline), fix_suggestion ← 팁(tip), evidence의 각 조문에 근거 설명(point) 추가
+# 보충이 비어 있는 칸은 팀원 함수가 넣은 값을 그대로 둠 (COALESCE)
+UPDATE_RULE_SQL = """
+    UPDATE contract_findings
+    SET title = COALESCE(%s, title), fix_suggestion = COALESCE(%s, fix_suggestion), evidence = COALESCE(%s, evidence)
+    WHERE contract_id = %s AND clause_no = %s AND unit_index = %s AND decided_by = 'rule'
+"""
+
+
+def rule_note_updates(targets: list[dict], rule_results: list[dict], analyses: list[dict]) -> list[dict]:
+    rule_by_id = {r["target_id"]: r for r in rule_results}
+    analysis_by_id = {a["target_id"]: a for a in analyses}
+    updates = []
+
+    for order_no, t in enumerate(targets, start=1):
+        a = analysis_by_id[t["target_id"]]
+
+        if a["path"] != "rule":
+            continue
+
+        # 근거 설명은 순서가 아니라 (법령 표시명, 조 번호)로 짝지음 (law_label = 법령명, 시행령·시행규칙이면 "법령명 종류")
+        points = {(b["law_label"], b["article_no"]): b["point"] for b in a["basis"] if b["point"]}
+        evidence = None
+
+        if points:
+            evidence = []
+            for b in rule_by_id[t["target_id"]].get("basis_articles") or []:
+                label = b["law_name"] if b.get("law_type", "법률") == "법률" else f"{b['law_name']} {b['law_type']}"
+                evidence.append({**b, "point": points.get((label, b["article_no"]), "")})
+
+        if a["headline"] or a["tip"] or evidence:
+            clause_no, unit_index = _parse_target_id(t["target_id"], order_no)
+            updates.append({"target_id": t["target_id"], "clause_no": clause_no, "unit_index": unit_index,
+                            "title": a["headline"] or None, "fix_suggestion": a["tip"] or None, "evidence": evidence})
+
+    return updates
+
+
+# 규칙표 행(팀원 함수: 그 계약의 기존 결과를 지우고 넣음 → 규칙표 보충 덮어쓰기)과 RAG·실패 행을 한 트랜잭션으로 저장
 # run = False면 넣어 본 뒤 되돌림 (DB 제약에 걸리는지까지 확인하는 미리보기)
 def save_results(conn, contract_id: int, targets: list[dict], rule_results: list[dict], analyses: list[dict],
                  run: bool):
@@ -191,22 +230,39 @@ def save_results(conn, contract_id: int, targets: list[dict], rule_results: list
     values = [tuple(Json(row[c]) if c in JSON_COLUMNS and row[c] is not None else row[c] for c in COLUMNS)
               for row in rows]
 
+    updates = rule_note_updates(targets, rule_results, analyses)
+
+    print(f"\n[규칙표 행에 덮어쓸 LLM 보충] {len(updates)}개")
+    for u in updates:
+        print(f"  {u['target_id']} / 조항 {u['clause_no']}-{u['unit_index']} / 요약 {'있음' if u['title'] else '없음'}"
+              f" / 팁 {'있음' if u['fix_suggestion'] else '없음'}"
+              f" / 근거 설명 {sum(1 for e in u['evidence'] or [] if e['point'])}개")
+
     try:
         rule_count = save_rule_results_to_db(
             conn, contract_id, rule_list_for_save(targets, rule_results),
             clause_texts={t["target_id"]: t["clause_text"] for t in targets}, replace_existing=True, commit=False,
         )
 
-        if values:
-            with conn.cursor() as cur:
+        updated = 0
+
+        with conn.cursor() as cur:
+            for u in updates:
+                cur.execute(UPDATE_RULE_SQL, (u["title"], u["fix_suggestion"], Json(u["evidence"]) if u["evidence"] else None,
+                                              contract_id, u["clause_no"], u["unit_index"]))
+                updated += cur.rowcount   # 근거 조문이 없어 팀원 함수가 건너뛴 특약은 0
+
+            if values:
                 execute_values(cur, INSERT_SQL, values)
 
         if run:
             conn.commit()
-            print(f"\nDB 저장 완료: contract_id={contract_id}, 규칙표 {rule_count}개 + RAG·판정 실패 {len(rows)}개")
+            print(f"\nDB 저장 완료: contract_id={contract_id}, 규칙표 {rule_count}개(보충 반영 {updated}개) "
+                  f"+ RAG·판정 실패 {len(rows)}개")
         else:
             conn.rollback()
-            print(f"\n미리보기: 규칙표 {rule_count}개 + RAG·판정 실패 {len(rows)}개를 넣어 보고 되돌림 (DB 변경 없음). "
+            print(f"\n미리보기: 규칙표 {rule_count}개(보충 반영 {updated}개) + RAG·판정 실패 {len(rows)}개를 넣어 보고 되돌림 "
+                  f"(DB 변경 없음). "
                   f"저장하려면 --run")
     except Exception:
         conn.rollback()
