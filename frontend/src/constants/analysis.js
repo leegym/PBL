@@ -17,13 +17,19 @@ export const OVERALL = {
 
 // 분석 중인지 (DB contracts.status)
 export function isAnalyzing(status) {
-  return status === "processing" || status === "waiting_input";
+  return status === "processing";
+}
+
+// 분석이 끝났는지 (waiting_input: 읽었지만 계약일 등 일부를 못 읽어서 확인 필요)
+export function isAnalyzed(status) {
+  return status === "completed" || status === "waiting_input";
 }
 
 // 분석 상태 → 글자
 export function statusName(status) {
   if (isAnalyzing(status)) return "분석 중";
   if (status === "completed") return "분석 완료";
+  if (status === "waiting_input") return "분석 완료 · 확인 필요";
   if (status === "failed") return "분석 실패";
   return "분석 전";
 }

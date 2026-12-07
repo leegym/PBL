@@ -6,7 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { DocPages, Header, Text } from "../../components/ui";
 import { api, fileUrl } from "../../constants/api";
-import { isAnalyzing } from "../../constants/analysis";
+import { isAnalyzed, isAnalyzing } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
 export default function ContractScreen() {
@@ -64,14 +64,14 @@ export default function ContractScreen() {
     }
   }
 
-  // 분석하기 → 분석 결과 화면
+  // 분석하기 → 계약서 읽기(OCR·파싱) → 읽은 결과 화면
   async function analyze() {
     try {
       if (contract.status === "pending" || contract.status === "failed") {
         const res = await api("/api/contracts/" + id + "/analyze", "POST");
         setContract(Object.assign({}, contract, { status: res.status }));
       }
-      router.push("/analysis-result/" + id);
+      router.push("/contract-info/" + id);
     } catch (e) {
       Alert.alert("분석 요청 실패", e.message);
     }
@@ -83,7 +83,7 @@ export default function ContractScreen() {
     let label = "분석하기";
     if (isAnalyzing(contract.status)) {
       label = "분석 중";
-    } else if (contract.status === "completed") {
+    } else if (isAnalyzed(contract.status)) {
       label = "분석 결과";
     }
     headerButtons = (
