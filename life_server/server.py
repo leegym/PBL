@@ -28,6 +28,7 @@ from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
 
 import analysis_runner  # 계약서 AI 분석 (지금은 분석하기에 연결 안 함)
+import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
 import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
 
 # DB 연결
@@ -510,11 +511,11 @@ def run_registry_ocr(registry_id, pdf_full_path, file_name):
     temp_dir = tempfile.mkdtemp(prefix="doc_hash_")
     try:
         print("[등기부 OCR 시작] ID:", registry_id, file_name)
-        import OCRfinally_최종 as ocr_mod
-
-        raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
-        with OCR_LOCK:
-            masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
+        with PARSE_SLOTS:
+            ocr_mod = parse_runner.ocr_module()
+            raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
+            with OCR_LOCK:
+                masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
         markdown_content = ocr_mod.parse_to_markdown_from_images(masked_images)
         data = ocr_mod.solar_organize(markdown_content, doc_type="registry")
 
@@ -976,14 +977,14 @@ def my_contract_id(value):
 
 
 def registry_info(row, page_count):
-    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count}
+    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count, "status": row["status"]}
 
 
 # 등기부 목록 (최신순)
 @app.route("/api/registries", methods=["GET"])
 def get_registries():
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, contract_id, file_name, file_path FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        c.execute("SELECT id, contract_id, file_name, file_path, status FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
         rows = c.fetchall()
 
     result = []
@@ -1005,6 +1006,44 @@ def get_registry(registry_id):
     return send(registry_info(registry, count_pages(registry)))
 
 
+# 계약서·등기부 비교 현황 목록 (최신순)
+@app.route("/api/registries/comparisons", methods=["GET"])
+def get_registry_comparisons():
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute(
+            "SELECT r.id AS registry_id, r.file_name AS registry_file_name, r.status AS registry_status, "
+            "r.structured_text IS NOT NULL AS registry_has_data, "
+            "c.id AS contract_id, c.file_name AS contract_file_name, c.status AS contract_status, "
+            "c.structured_text IS NOT NULL AS contract_has_data "
+            "FROM registries r JOIN contracts c ON c.id = r.contract_id "
+            "WHERE r.user_id = %s AND c.user_id = %s ORDER BY r.id DESC",
+            (get_user_id(), get_user_id()),
+        )
+        rows = c.fetchall()
+
+    result = []
+    for row in rows:
+        c_ready = row["contract_status"] in ("completed", "waiting_input") or bool(row["contract_has_data"])
+        r_ready = row["registry_status"] == "completed" or bool(row["registry_has_data"])
+        if c_ready and r_ready:
+            status = "completed"
+        elif row["contract_status"] == "processing" or row["registry_status"] == "processing":
+            status = "processing"
+        elif row["contract_status"] == "failed" or row["registry_status"] == "failed":
+            status = "failed"
+        else:
+            status = "pending"
+        result.append({
+            "id": str(row["contract_id"]) + "-" + str(row["registry_id"]),
+            "contract_id": row["contract_id"],
+            "contract_file_name": row["contract_file_name"],
+            "registry_id": row["registry_id"],
+            "registry_file_name": row["registry_file_name"],
+            "status": status,
+        })
+    return send(result)
+
+
 # 등기부 ↔ 계약서 연결 (body: {"contract_id": 번호 또는 null})
 @app.route("/api/registries/<int:registry_id>/contract", methods=["POST"])
 def link_registry(registry_id):
@@ -1020,6 +1059,107 @@ def link_registry(registry_id):
     with conn.cursor() as c:
         c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
     return send({"id": registry_id, "contract_id": contract_id})
+
+
+def is_contract_ready(contract):
+    return contract["status"] in ("completed", "waiting_input") or bool(contract["structured_text"])
+
+
+def is_registry_ready(registry):
+    return registry["status"] == "completed" or bool(registry["structured_text"])
+
+
+def compare_progress_payload(contract, registry):
+    if is_contract_ready(contract) and is_registry_ready(registry):
+        return compare_runner.compare(conn, contract["id"], registry["id"])
+
+    c_status = "completed" if is_contract_ready(contract) else contract["status"]
+    r_status = "completed" if is_registry_ready(registry) else registry["status"]
+    if c_status == "processing" or r_status == "processing":
+        status = "processing"
+    elif c_status == "failed" or r_status == "failed":
+        status = "failed"
+    else:
+        status = "pending"
+    return {
+        "status": status,
+        "contract": {"id": contract["id"], "file_name": contract["file_name"], "status": c_status},
+        "registry": {"id": registry["id"], "file_name": registry["file_name"], "status": r_status},
+    }
+
+
+# 등기부 ↔ 계약서 비교 시작 (안 읽은 문서가 있으면 OCR 읽기부터 실행)
+@app.route("/api/registries/<int:registry_id>/compare", methods=["POST"])
+def start_registry_compare(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+
+    value = (request.get_json(silent=True) or {}).get("contract_id")
+    if value is None:
+        value = registry["contract_id"]
+    contract_id = my_contract_id(value)
+    if contract_id is None:
+        return send({"error": "비교할 계약서를 찾을 수 없어요"}, 404)
+    contract = find_contract(contract_id)
+
+    with conn.cursor() as c:
+        c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
+
+    need_contract_ocr = not is_contract_ready(contract) and contract["status"] != "processing"
+    need_registry_ocr = not is_registry_ready(registry) and registry["status"] != "processing"
+
+    if need_contract_ocr or need_registry_ocr:
+        problem = parse_runner.setup_problem()
+        if problem:
+            return send({"error": problem}, 503)
+
+    if need_contract_ocr:
+        full_path(contract)  # 파일 존재 확인
+        contract["status"] = "processing"
+        with conn.cursor() as c:
+            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
+        threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
+
+    if need_registry_ocr:
+        missing = missing_registry_ocr_env()
+        if missing:
+            return send({"error": "등기부 OCR 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
+        reg_pdf_path = full_path(registry)
+        registry["status"] = "processing"
+        with conn.cursor() as c:
+            c.execute("UPDATE registries SET status = 'processing' WHERE id = %s", (registry_id,))
+        threading.Thread(target=run_registry_ocr, args=(registry_id, reg_pdf_path, registry["file_name"]), daemon=True).start()
+
+    return send(compare_progress_payload(contract, registry))
+
+
+# 등기부 ↔ 계약서 비교 결과 조회
+@app.route("/api/registries/<int:registry_id>/compare", methods=["GET"])
+def get_registry_compare(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
+
+    value = request.args.get("contract_id") or registry["contract_id"]
+    contract_id = my_contract_id(value)
+    if contract_id is None:
+        return send({"error": "비교할 계약서를 찾을 수 없어요"}, 404)
+    contract = find_contract(contract_id)
+
+    return send(compare_progress_payload(contract, registry))
+
+
+# 등기부 ↔ 계약서 비교 내역 삭제 (원본 PDF는 유지하고 비교 연결만 해제)
+@app.route("/api/registries/<int:registry_id>/compare", methods=["DELETE"])
+def delete_registry_compare(registry_id):
+    registry = find_registry(registry_id)
+    if registry is None:
+        return send({"deleted": False})
+
+    with conn.cursor() as c:
+        c.execute("UPDATE registries SET contract_id = NULL WHERE id = %s", (registry_id,))
+    return send({"deleted": True})
 
 
 # 등기부 삭제

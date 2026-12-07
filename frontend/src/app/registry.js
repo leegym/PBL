@@ -68,19 +68,15 @@ export default function Registry() {
 
   const canAnalyze = contractId !== null && registryId !== null && !analyzing;
 
-  // 분석하기: 등기부를 계약서에 연결 → 계약서 분석 요청 → 결과 화면
+  // 비교하기: 등기부를 계약서에 연결하고 OCRcomparison 교차 점검 화면으로 이동
   async function analyze() {
     if (!canAnalyze) return;
     setAnalyzing(true);
     try {
-      await api("/api/registries/" + registryId + "/contract", "POST", { contract_id: contractId });
-      const contract = contracts.find(function (x) { return x.id === contractId; });
-      if (!contract || contract.status === "pending" || contract.status === "failed") {
-        await api("/api/contracts/" + contractId + "/analyze", "POST");
-      }
-      router.push("/analysis-result/" + contractId);
+      await api("/api/registries/" + registryId + "/compare", "POST", { contract_id: contractId });
+      router.push("/registry-compare?contractId=" + contractId + "&registryId=" + registryId);
     } catch (e) {
-      showError("분석 요청 실패", e.message);
+      showError("비교 요청 실패", e.message);
     }
     setAnalyzing(false);
   }
@@ -116,7 +112,7 @@ export default function Registry() {
         onOpen={function (item) { router.push("/registry-view/" + item.id); }}
       />
 
-      {/* 분석 버튼: 계약서 1개 + 등기부 1개를 골랐을 때만 */}
+      {/* 비교 버튼: 계약서 1개 + 등기부 1개를 골랐을 때만 */}
       <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
         <Text style={{ fontSize: 12, color: color.gray, textAlign: "center", marginBottom: 8 }}>
           {"계약서 " + (contractId !== null ? "1" : "0") + "/1 · 등기부 " + (registryId !== null ? "1" : "0") + "/1 선택"}
@@ -168,6 +164,11 @@ function Shelf(props) {
                     style={{ position: "absolute", top: 6, right: 6, backgroundColor: "#fff", borderRadius: 13 }}>
                     <Ionicons name={selected ? "checkmark-circle" : "ellipse-outline"} size={26} color={selected ? color.main : "#bbb"} />
                   </TouchableOpacity>
+                  {item.status === "processing" ? (
+                    <View style={{ position: "absolute", bottom: 6, left: 6, backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 }}>
+                      <Text style={{ fontSize: 10, color: "#fff" }}>읽는 중</Text>
+                    </View>
+                  ) : null}
                 </View>
                 <Text style={[s.cardTitle, selected && { color: color.main, fontWeight: "bold" }]} numberOfLines={1}>{item.file_name}</Text>
               </TouchableOpacity>

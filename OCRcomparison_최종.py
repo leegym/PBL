@@ -283,15 +283,15 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
     threshold_krw = 75_000_000  # 7,500만 원
 
     if deposit_krw == 0 and contract_data.get("보증금") is None:
-        notes.append("[3. 소액임차인 우선변제권] 계약서 보증금 정보가 없어 소액임차인 기준을 판정할 수 없습니다.")
+        notes.append("[4. 소액임차인 우선변제권] 계약서 보증금 정보가 없어 소액임차인 기준을 판정할 수 없습니다.")
     elif deposit_krw >= threshold_krw:
         notes.append(
-            f"[3. 소액임차인 우선변제권] 계약 보증금({deposit_krw:,}원)이 7,500만 원 이상이므로 "
+            f"[4. 소액임차인 우선변제권] 계약 보증금({deposit_krw:,}원)이 7,500만 원 이상이므로 "
             f"소액임차인 우선변제권을 가질 수 없습니다."
         )
     else:
         notes.append(
-            f"[3. 소액임차인 우선변제권] 계약 보증금({deposit_krw:,}원)이 7,500만 원 이상이 아니므로 "
+            f"[4. 소액임차인 우선변제권] 계약 보증금({deposit_krw:,}원)이 7,500만 원 이상이 아니므로 "
             f"보증금 중 최대 2,500만 원까지 최우선변제를 받을 수 있습니다. "
             f"(※ 실제 최우선변제 적용 금액·기준은 주택임대차보호법 시행령상 지역별 기준 및 방공제 한도·비율에 따라 달라질 수 있습니다.)"
         )

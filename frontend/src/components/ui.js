@@ -6,7 +6,6 @@ import { router, usePathname } from "expo-router";
 import { fileUrl } from "../constants/api";
 import { color } from "../constants/styles";
 
-
 // [글씨체]
 function fontOf(style) {
   const flat = StyleSheet.flatten(style) || {};
@@ -18,7 +17,7 @@ function fontOf(style) {
 }
 
 export function Text(props) {
-  return <RNText {...props} style={[props.style, fontOf(props.style),{includeFontPadding:false}]} />;
+  return <RNText {...props} style={[props.style, fontOf(props.style), { includeFontPadding: false }]} />;
 }
 
 export function TextInput(props) {
@@ -43,14 +42,24 @@ export function Header(props) {
 // [미리보기]
 // A4 비율
 export function DocPages(props) {
-  const total = Math.max(0, Number(props.count) || 0);
+  let total = Number(props.count);
+  if (!total || total < 0) {
+    total = 0;
+  }
   if ((!props.id && !props.token) || total === 0) {
     return null;
   }
-  const kind = props.kind || "contracts"; // contracts | registries
-  const basePath = props.token
-    ? "/api/" + kind + "/preview/" + props.token
-    : "/api/" + kind + "/" + props.id;
+
+  let kind = "contracts"; // contracts | registries
+  if (props.kind) {
+    kind = props.kind;
+  }
+
+  let basePath = "/api/" + kind + "/" + props.id;
+  if (props.token) {
+    basePath = "/api/" + kind + "/preview/" + props.token;
+  }
+
   const pages = [];
   for (let n = 1; n <= total; n++) {
     pages.push(n);
@@ -96,12 +105,20 @@ export function BottomBar() {
     <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.bg, paddingTop: 7, paddingBottom: insets.bottom + 5 }}>
       {tabs.map(function (tab) {
         const on = path === tab.go;
-        const tint = on ? color.main : "#555";
+        let tint = "#555";
+        let iconName = tab.icon + "-outline";
+        let weight = "normal";
+        if (on) {
+          tint = color.main;
+          iconName = tab.icon;
+          weight = "bold";
+        }
+
         return (
           <TouchableOpacity key={tab.name} style={{ flex: 1, alignItems: "center" }}
             onPress={function () { router.navigate(tab.go); }}>
-            <Ionicons name={on ? tab.icon : tab.icon + "-outline"} size={23} color={tint} />
-            <Text style={{ fontSize: 10, color: tint, fontWeight: on ? "bold" : "normal", marginTop: 3 }}>{tab.name}</Text>
+            <Ionicons name={iconName} size={23} color={tint} />
+            <Text style={{ fontSize: 10, color: tint, fontWeight: weight, marginTop: 3 }}>{tab.name}</Text>
           </TouchableOpacity>
         );
       })}

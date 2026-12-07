@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
+import CompareCard from "../components/CompareCard";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api } from "../constants/api";
 import { isAnalyzed, isAnalyzing, statusName } from "../constants/analysis";
@@ -103,21 +104,28 @@ function AnalysisCard(props) {
 export default function MyPage() {
   const { user, isLoggedIn, logout, requireAuth } = useAuth();
   const [analyses, setAnalyses] = useState([]); // 분석 요청한 계약서
+  const [comparisons, setComparisons] = useState([]); // 계약서·등기부 비교 현황
   const [home, setHome] = useState(null); // 내 집 정보 (계약서 분석하면 자동으로 채워짐)
   const analyzingRef = useRef(false);
 
   async function loadAnalyses() {
     if (!isLoggedIn) {
       setAnalyses([]);
+      setComparisons([]);
       setHome(null);
       return;
     }
     try {
       const list = await api("/api/contracts");
+      const comp = await api("/api/registries/comparisons");
       // 분석을 요청한 것만 (분석 전 제외)
       const requested = list.filter(function (item) { return item.status && item.status !== "pending"; });
-      analyzingRef.current = requested.some(function (item) { return isAnalyzing(item.status); });
+      const compList = Array.isArray(comp) ? comp : [];
+      analyzingRef.current =
+        requested.some(function (item) { return isAnalyzing(item.status); }) ||
+        compList.some(function (item) { return item.status === "processing"; });
       setAnalyses(requested);
+      setComparisons(compList);
       const current = await api("/api/residences/current");
       setHome(current && current.id ? current : null);
     } catch (e) {
@@ -185,7 +193,7 @@ export default function MyPage() {
             </Text>
           </TouchableOpacity>
         </View>
-
+        <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
         {/* 파일별 분석 진행 현황 */}
         {isLoggedIn ? (
           <View style={{ marginBottom: 12 }}>
@@ -199,8 +207,21 @@ export default function MyPage() {
             {analyses.map(function (item) {
               return <AnalysisCard key={item.id} item={item} />;
             })}
+            <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
+            <View style={[s.row, { marginTop: 16, marginBottom: 10 }]}>
+              <Ionicons name="git-compare-outline" size={18} color={color.text} />
+              <Text style={[s.sectionTitle, { fontSize: 15, marginLeft: 6 }]}>계약서·등기부 비교 현황</Text>
+            </View>
+            {comparisons.length === 0 ? (
+              <Text style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>{"비교를 요청한 내역이 없어요. 등기부 비교 메뉴에서 '비교하기'를 눌러 보세요."}</Text>
+            ) : null}
+            {comparisons.map(function (item) {
+              return <CompareCard key={item.id} item={item} />;
+            })}
           </View>
         ) : null}
+
+        <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
 
         {/* 내 집 요약 */}
         <View style={[s.box, s.row, { padding: 14 }]}>
