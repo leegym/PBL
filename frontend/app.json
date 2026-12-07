@@ -37,7 +37,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "게시글에 사진을 첨부하기 위해 갤러리 접근 권한이 필요합니다."
+          "photosPermission": "게시글 및 계약서·등기부 사진을 첨부하기 위해 갤러리 접근 권한이 필요합니다.",
+          "cameraPermission": "계약서·등기부를 촬영해 올리기 위해 카메라 접근 권한이 필요합니다."
         }
       ],
       "expo-font"

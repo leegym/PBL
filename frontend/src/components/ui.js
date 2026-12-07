@@ -84,7 +84,6 @@ export function DocPages(props) {
 const tabs = [
   { name: "에타자취", icon: "document-text", go: "/" },
   { name: "홈", icon: "home", go: "/life" }, // 생활관리
-  { name: "채팅", icon: "chatbubble", go: "/chat" },
   { name: "게시판", icon: "reader", go: "/community" },
   { name: "내정보", icon: "person", go: "/mypage" },
 ];

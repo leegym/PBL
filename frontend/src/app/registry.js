@@ -87,7 +87,7 @@ export default function Registry() {
 
   return (
     <SafeAreaView style={s.page} edges={["top"]}>
-      <Header back title="등기부 분석" />
+      <Header back title="등기부·계약서 비교" />
       {error !== "" ? <Text style={{ color: color.red, fontSize: 12, paddingHorizontal: 16, paddingTop: 8 }}>{error}</Text> : null}
 
       {/* 부동산 계약서 */}
@@ -122,7 +122,7 @@ export default function Registry() {
           {"계약서 " + (contractId !== null ? "1" : "0") + "/1 · 등기부 " + (registryId !== null ? "1" : "0") + "/1 선택"}
         </Text>
         <TouchableOpacity style={[s.button, !canAnalyze && { opacity: 0.4 }]} disabled={!canAnalyze} onPress={analyze}>
-          {analyzing ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>분석하기</Text>}
+          {analyzing ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>비교하기</Text>}
         </TouchableOpacity>
       </View>
 
