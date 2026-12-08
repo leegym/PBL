@@ -510,6 +510,15 @@ def missing_registry_ocr_env():
     return [name for name in REGISTRY_OCR_REQUIRED_ENV if not (os.getenv(name) or "").strip()]
 
 
+def has_valid_contract_ocr(raw_text, structured_text):
+    if not structured_text:
+        return False
+    # 이미지 경로 배열이 raw_text로 잘못 저장된 이전 행은 다시 읽도록 처리
+    if isinstance(raw_text, str) and raw_text.startswith("{") and "page_1" in raw_text:
+        return False
+    return True
+
+
 # 뒤에서 계약서 비교용 내용만 미리 추출 (계약서 분석 status나 마이페이지 내 집 정보는 건드리지 않음)
 def run_contract_ocr(contract_id, pdf_full_path, file_name):
     temp_dir = tempfile.mkdtemp(prefix="doc_hash_")
@@ -517,35 +526,32 @@ def run_contract_ocr(contract_id, pdf_full_path, file_name):
         db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
         try:
             with db.cursor(cursor_factory=RealDictCursor) as c:
-                c.execute("SELECT structured_text FROM contracts WHERE id = %s", (contract_id,))
+                c.execute("SELECT raw_text, structured_text FROM contracts WHERE id = %s", (contract_id,))
                 row = c.fetchone()
         finally:
             db.close()
-        if row is None or row["structured_text"]:
+        if row is None or has_valid_contract_ocr(row["raw_text"], row["structured_text"]):
             return
 
         print("[계약서 사전 OCR 시작] ID:", contract_id, file_name)
         ocr_mod = parse_runner.ocr_module()
         raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
-        # 로컬 EasyOCR(CPU) 구간만 순서대로 실행하고, Upstage API 호출은 등기부와 병렬로 실행
         # with PARSE_SLOTS:
         #     with OCR_LOCK:
         #         masked_images = [ocr_mod.mask_and_hash_image(img, "contract") for img in raw_images]
         # markdown = ocr_mod.parse_to_markdown_from_images(masked_images)
-        # 수정
-        data = ocr_mod.solar_organize(raw_images, doc_type="contract")
+        markdown = ocr_mod.parse_to_markdown_from_images(raw_images)
+        data = ocr_mod.solar_organize(markdown, doc_type="contract")
         columns = parse_runner.contract_columns(data)
 
         db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
-
-        # 수정
         try:
             with db, db.cursor() as c:
                 c.execute(
                     "UPDATE contracts SET raw_text = %s, structured_text = %s, contract_date = %s, deposit = %s, "
                     "monthly_rent = %s, lease_start = %s, lease_end = %s, landlord_name = %s, property_address = %s "
                     "WHERE id = %s",
-                    (raw_images, Json(data), columns["contract_date"], columns["deposit"], columns["monthly_rent"],
+                    (markdown, Json(data), columns["contract_date"], columns["deposit"], columns["monthly_rent"],
                      columns["lease_start"], columns["lease_end"], columns["landlord_name"], columns["property_address"],
                      contract_id),
                 )
@@ -761,6 +767,7 @@ PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr�
 
 
 # 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
+# 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
 def run_parse(contract):
     contract_id = contract["id"]
     # 이미 사전 OCR이 돌고 있으면 끝날 때까지 기다려서 결과 재사용
@@ -778,7 +785,7 @@ def run_parse(contract):
             with db.cursor(cursor_factory=RealDictCursor) as c:
                 c.execute("SELECT raw_text, structured_text FROM contracts WHERE id = %s", (contract_id,))
                 saved = c.fetchone()
-            if saved and saved["structured_text"]:
+            if saved and has_valid_contract_ocr(saved["raw_text"], saved["structured_text"]):
                 markdown, data = saved["raw_text"] or "", saved["structured_text"]
             else:
                 temp_dir = tempfile.mkdtemp(prefix="parse_")
@@ -793,16 +800,19 @@ def run_parse(contract):
                 status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
         finally:
             db.close()
-        print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보", "채움" if reason is None else "못 채움(" + reason + ")")
+        print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
     except Exception as e:
         print("[읽기 실패] 계약서", contract_id, ":", e)
         traceback.print_exc()
-        with conn.cursor() as c:
-            c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+        err_db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+        try:
+            with err_db, err_db.cursor() as c:
+                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+        finally:
+            err_db.close()
     finally:
         if temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
-
 
 ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
 
@@ -840,7 +850,7 @@ def run_analysis(contract):
                 c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
 
 
-# 분석 요청 (지금은 계약서 읽기)
+# 분석 요청 (지금은 계약서 읽기만)
 @app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
 def analyze_contract(contract_id):
     contract = find_contract(contract_id)
@@ -852,10 +862,14 @@ def analyze_contract(contract_id):
         problem = parse_runner.setup_problem()
         if problem:
             return send({"error": problem}, 503)
+        full_path(contract)  # 파일 존재 확인
+
+        with conn.cursor() as c:  # 같은 요청이 두 번 와도 한 번만 시작
+            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s AND status = %s", (contract_id, status))
+            started = c.rowcount == 1
+        if started:
+            threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
         status = "processing"
-        with conn.cursor() as c:
-            c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
-        threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
     return send({"id": contract_id, "status": status})
 
 
@@ -884,8 +898,9 @@ def get_contract_parsed(contract_id):
         "property_address": contract["property_address"],
         "details": contract["structured_text"] or {},  # 채희 님 코드가 뽑은 항목 전체 (계약구분, 면적, 특약사항 …)
         "residence": home,
-        # 내 집 정보를 못 채운 이유 (예: "월세 금액을 읽지 못해서")
-        "home_problem": None if home else parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
+        # 계약서에서 못 읽은 내 집 정보 항목 (예: "월세를 읽지 못해서", 다 읽었으면 None)
+        # 내 집 정보가 있으면 그 항목은 기본값으로 넣은 것, 없으면 예전에 그 이유로 못 넣은 것
+        "home_problem": parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
     })
 
 
@@ -1137,7 +1152,7 @@ def get_registry_comparisons():
             "SELECT r.id AS registry_id, r.file_name AS registry_file_name, r.status AS registry_status, "
             "r.structured_text IS NOT NULL AS registry_has_data, "
             "c.id AS contract_id, c.file_name AS contract_file_name, c.status AS contract_status, "
-            "c.structured_text IS NOT NULL AS contract_has_data "
+            "(c.structured_text IS NOT NULL AND COALESCE(c.raw_text, '') NOT LIKE '{%page_1%}') AS contract_has_data "
             "FROM registries r JOIN contracts c ON c.id = r.contract_id "
             "WHERE r.user_id = %s AND c.user_id = %s ORDER BY r.id DESC",
             (get_user_id(), get_user_id()),
@@ -1185,7 +1200,8 @@ def link_registry(registry_id):
 
 
 def compare_progress_payload(contract, registry):
-    c_status = contract_compare_status(contract["id"], contract["status"], bool(contract["structured_text"]))
+    c_has_data = has_valid_contract_ocr(contract["raw_text"], contract["structured_text"])
+    c_status = contract_compare_status(contract["id"], contract["status"], c_has_data)
     r_status = registry_compare_status(registry["id"], registry["status"], bool(registry["structured_text"]))
     if c_status == "completed" and r_status == "completed":
         return compare_runner.compare(conn, contract["id"], registry["id"])
@@ -1221,7 +1237,8 @@ def start_registry_compare(registry_id):
     with conn.cursor() as c:
         c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
 
-    c_status = contract_compare_status(contract_id, contract["status"], bool(contract["structured_text"]))
+    c_has_data = has_valid_contract_ocr(contract["raw_text"], contract["structured_text"])
+    c_status = contract_compare_status(contract_id, contract["status"], c_has_data)
     r_status = registry_compare_status(registry_id, registry["status"], bool(registry["structured_text"]))
     need_contract_ocr = c_status not in ("completed", "processing")
     need_registry_ocr = r_status not in ("completed", "processing")

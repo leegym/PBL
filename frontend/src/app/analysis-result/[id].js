@@ -128,8 +128,7 @@ export default function AnalysisResult() {
   } else if (!data) {
     body = <ActivityIndicator color={color.main} style={{ marginTop: 40 }} />;
   } else if (analyzing) {
-    body = <Notice loading title="분석 중이에요"
-      body={"분석이 끝나면 이 화면에 결과가 나와요.\n화면을 나가도 마이페이지 '파일별 분석 진행 현황'에서 확인할 수 있어요."} />;
+    body = <Notice loading title="계약서를 분석하고 있어요" />;
   } else if (data.status === "failed") {
     body = <Notice icon="alert-circle-outline" title="분석에 실패했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
   } else if (data.status !== "completed") {
