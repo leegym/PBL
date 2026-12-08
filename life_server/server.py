@@ -1152,7 +1152,7 @@ def get_registry_comparisons():
             "SELECT r.id AS registry_id, r.file_name AS registry_file_name, r.status AS registry_status, "
             "r.structured_text IS NOT NULL AS registry_has_data, "
             "c.id AS contract_id, c.file_name AS contract_file_name, c.status AS contract_status, "
-            "(c.structured_text IS NOT NULL AND COALESCE(c.raw_text, '') NOT LIKE '{%page_1%}') AS contract_has_data "
+            "(c.structured_text IS NOT NULL AND LEFT(COALESCE(c.raw_text, ''), 1) <> '{') AS contract_has_data "
             "FROM registries r JOIN contracts c ON c.id = r.contract_id "
             "WHERE r.user_id = %s AND c.user_id = %s ORDER BY r.id DESC",
             (get_user_id(), get_user_id()),
