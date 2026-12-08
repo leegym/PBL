@@ -498,6 +498,10 @@ def get_preview_contract_page(kind, token, page):
 
 
 OCR_LOCK = threading.Lock()
+BG_OCR_LOCK = threading.Lock()
+CONTRACT_OCR_RUNNING = set()
+CONTRACT_OCR_FAILED = set()
+REGISTRY_OCR_RUNNING = set()
 REGISTRY_OCR_REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"]
 
 
@@ -506,17 +510,89 @@ def missing_registry_ocr_env():
     return [name for name in REGISTRY_OCR_REQUIRED_ENV if not (os.getenv(name) or "").strip()]
 
 
+# 뒤에서 계약서 비교용 내용만 미리 추출 (계약서 분석 status나 마이페이지 내 집 정보는 건드리지 않음)
+def run_contract_ocr(contract_id, pdf_full_path, file_name):
+    temp_dir = tempfile.mkdtemp(prefix="doc_hash_")
+    try:
+        db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+        try:
+            with db.cursor(cursor_factory=RealDictCursor) as c:
+                c.execute("SELECT structured_text FROM contracts WHERE id = %s", (contract_id,))
+                row = c.fetchone()
+        finally:
+            db.close()
+        if row is None or row["structured_text"]:
+            return
+
+        print("[계약서 사전 OCR 시작] ID:", contract_id, file_name)
+        ocr_mod = parse_runner.ocr_module()
+        raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
+        # 로컬 EasyOCR(CPU) 구간만 순서대로 실행하고, Upstage API 호출은 등기부와 병렬로 실행
+        # with PARSE_SLOTS:
+        #     with OCR_LOCK:
+        #         masked_images = [ocr_mod.mask_and_hash_image(img, "contract") for img in raw_images]
+        # markdown = ocr_mod.parse_to_markdown_from_images(masked_images)
+        # 수정
+        data = ocr_mod.solar_organize(raw_images, doc_type="contract")
+        columns = parse_runner.contract_columns(data)
+
+        db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+
+        # 수정
+        try:
+            with db, db.cursor() as c:
+                c.execute(
+                    "UPDATE contracts SET raw_text = %s, structured_text = %s, contract_date = %s, deposit = %s, "
+                    "monthly_rent = %s, lease_start = %s, lease_end = %s, landlord_name = %s, property_address = %s "
+                    "WHERE id = %s",
+                    (raw_images, Json(data), columns["contract_date"], columns["deposit"], columns["monthly_rent"],
+                     columns["lease_start"], columns["lease_end"], columns["landlord_name"], columns["property_address"],
+                     contract_id),
+                )
+        finally:
+            db.close()
+        print("[계약서 사전 OCR 완료] ID:", contract_id)
+    except Exception as e:
+        print("[계약서 사전 OCR 실패] ID:", contract_id, ":", e)
+        traceback.print_exc()
+        with BG_OCR_LOCK:
+            CONTRACT_OCR_FAILED.add(contract_id)
+    finally:
+        with BG_OCR_LOCK:
+            CONTRACT_OCR_RUNNING.discard(contract_id)
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def start_contract_ocr(contract_id, pdf_full_path, file_name):
+    with BG_OCR_LOCK:
+        if contract_id in CONTRACT_OCR_RUNNING:
+            return
+        CONTRACT_OCR_RUNNING.add(contract_id)
+        CONTRACT_OCR_FAILED.discard(contract_id)
+    threading.Thread(target=run_contract_ocr, args=(contract_id, pdf_full_path, file_name), daemon=True).start()
+
+
+def start_registry_ocr(registry_id, pdf_full_path, file_name):
+    with BG_OCR_LOCK:
+        if registry_id in REGISTRY_OCR_RUNNING:
+            return
+        REGISTRY_OCR_RUNNING.add(registry_id)
+    with conn.cursor() as c:
+        c.execute("UPDATE registries SET status = 'processing' WHERE id = %s", (registry_id,))
+    threading.Thread(target=run_registry_ocr, args=(registry_id, pdf_full_path, file_name), daemon=True).start()
+
+
 # 뒤에서 OCRfinally_최종으로 등기부 내용 추출 후 해당 registries 행 UPDATE
 def run_registry_ocr(registry_id, pdf_full_path, file_name):
     temp_dir = tempfile.mkdtemp(prefix="doc_hash_")
     try:
         print("[등기부 OCR 시작] ID:", registry_id, file_name)
-        with PARSE_SLOTS:
-            ocr_mod = parse_runner.ocr_module()
-            raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
-            with OCR_LOCK:
-                masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
-        markdown_content = ocr_mod.parse_to_markdown_from_images(masked_images)
+        ocr_mod = parse_runner.ocr_module()
+        raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
+        # with PARSE_SLOTS:
+        #     with OCR_LOCK:
+        #         masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
+        markdown_content = ocr_mod.parse_to_markdown_from_images(raw_images)
         data = ocr_mod.solar_organize(markdown_content, doc_type="registry")
 
         issued_dt = ocr_mod.parse_single_date(data.get("발급일"))
@@ -579,21 +655,18 @@ def run_registry_ocr(registry_id, pdf_full_path, file_name):
         except Exception:
             pass
     finally:
+        with BG_OCR_LOCK:
+            REGISTRY_OCR_RUNNING.discard(registry_id)
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-# 임시 파일 확정 저장 (완료 버튼) → 즉시 저장 후 화면 복귀, 등기부 OCR은 백그라운드 처리
+# 임시 파일 확정 저장 (완료 버튼) → 저장 직후 사용자에게 안 보이게 백그라운드 사전 OCR 시작
 @app.route(PREVIEW_KIND_PATH + "/<token>/confirm", methods=["POST"])
 def confirm_preview_contract(kind, token):
     pdf_path, meta = find_preview(kind, token)
     if pdf_path is None:
         label = "등기부" if kind == "registries" else "계약서"
         return send({"error": "만료되었거나 없는 임시 " + label + "예요"}, 404)
-
-    if kind == "registries":
-        missing = missing_registry_ocr_env()
-        if missing:
-            return send({"error": "등기부 OCR 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
 
     file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
     dest_path = os.path.join(BASE_DIR, file_path)
@@ -611,24 +684,25 @@ def confirm_preview_contract(kind, token):
             remove_file(dest_path)
             return send({"error": str(e)}, 502)
 
+    table = "registries" if kind == "registries" else "contracts"
     try:
-        if kind == "registries":
-            with conn.cursor() as c:
-                c.execute(
-                    "INSERT INTO registries (user_id, file_name, file_path, status) VALUES (%s, %s, %s, 'processing') RETURNING id",
-                    (get_user_id(), saved["file_name"], saved["file_path"]),
-                )
-                registry_id = c.fetchone()[0]
-            threading.Thread(target=run_registry_ocr, args=(registry_id, dest_path, saved["file_name"]), daemon=True).start()
-        else:
-            with conn.cursor() as c:
-                c.execute(
-                    "INSERT INTO contracts (user_id, file_name, file_path) VALUES (%s, %s, %s)",
-                    (get_user_id(), saved["file_name"], saved["file_path"]),
-                )
+        with conn.cursor() as c:
+            c.execute(
+                "INSERT INTO " + table + " (user_id, file_name, file_path) VALUES (%s, %s, %s) RETURNING id",
+                (get_user_id(), saved["file_name"], saved["file_path"]),
+            )
+            doc_id = c.fetchone()[0]
     except Exception:
         remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
         raise
+
+    if not parse_runner.setup_problem():
+        if kind == "registries":
+            if not missing_registry_ocr_env():
+                start_registry_ocr(doc_id, dest_path, saved["file_name"])
+        else:
+            start_contract_ocr(doc_id, dest_path, saved["file_name"])
+
     return send({"saved": True}, 201)
 
 
@@ -659,6 +733,8 @@ def add_contract():
     except Exception:
         remove_pdf(saved)  # DB 저장 실패하면 올린 파일도 정리
         raise
+    if not parse_runner.setup_problem():
+        start_contract_ocr(row["id"], os.path.join(BASE_DIR, saved["file_path"]), row["file_name"])
     return send({"id": row["id"], "file_name": row["file_name"], "page_count": saved["page_count"]}, 201)
 
 
@@ -687,23 +763,45 @@ PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr�
 # 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
 def run_parse(contract):
     contract_id = contract["id"]
-    with PARSE_SLOTS:
-        try:
-            print("[읽기 시작] 계약서", contract_id, contract["file_name"])
-            markdown, data = parse_runner.read_document(full_path(contract), "contract")
+    # 이미 사전 OCR이 돌고 있으면 끝날 때까지 기다려서 결과 재사용
+    while True:
+        with BG_OCR_LOCK:
+            if contract_id not in CONTRACT_OCR_RUNNING:
+                break
+        time.sleep(0.3)
 
-            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
-            try:
-                with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
-                    status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
-            finally:
-                db.close()
-            print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보", "채움" if reason is None else "못 채움(" + reason + ")")
-        except Exception as e:
-            print("[읽기 실패] 계약서", contract_id, ":", e)
-            traceback.print_exc()
-            with conn.cursor() as c:
-                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+    temp_dir = None
+    try:
+        print("[읽기 시작] 계약서", contract_id, contract["file_name"])
+        db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+        try:
+            with db.cursor(cursor_factory=RealDictCursor) as c:
+                c.execute("SELECT raw_text, structured_text FROM contracts WHERE id = %s", (contract_id,))
+                saved = c.fetchone()
+            if saved and saved["structured_text"]:
+                markdown, data = saved["raw_text"] or "", saved["structured_text"]
+            else:
+                temp_dir = tempfile.mkdtemp(prefix="parse_")
+                ocr_mod = parse_runner.ocr_module()
+                raw_images = ocr_mod.prepare_images(full_path(contract), temp_dir)
+                # with PARSE_SLOTS:
+                #     with OCR_LOCK:
+                #         masked_images = [ocr_mod.mask_and_hash_image(img, "contract") for img in raw_images]
+                markdown = ocr_mod.parse_to_markdown_from_images(raw_images)
+                data = ocr_mod.solar_organize(markdown, doc_type="contract")
+            with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+                status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
+        finally:
+            db.close()
+        print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보", "채움" if reason is None else "못 채움(" + reason + ")")
+    except Exception as e:
+        print("[읽기 실패] 계약서", contract_id, ":", e)
+        traceback.print_exc()
+        with conn.cursor() as c:
+            c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+    finally:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
@@ -977,14 +1075,14 @@ def my_contract_id(value):
 
 
 def registry_info(row, page_count):
-    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count, "status": row["status"]}
+    return {"id": row["id"], "contract_id": row["contract_id"], "file_name": row["file_name"], "page_count": page_count}
 
 
 # 등기부 목록 (최신순)
 @app.route("/api/registries", methods=["GET"])
 def get_registries():
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute("SELECT id, contract_id, file_name, file_path, status FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
+        c.execute("SELECT id, contract_id, file_name, file_path FROM registries WHERE user_id = %s ORDER BY id DESC", (get_user_id(),))
         rows = c.fetchall()
 
     result = []
@@ -1006,6 +1104,31 @@ def get_registry(registry_id):
     return send(registry_info(registry, count_pages(registry)))
 
 
+def contract_compare_status(contract_id, contract_status, has_data):
+    if has_data:
+        return "completed"
+    with BG_OCR_LOCK:
+        running = contract_id in CONTRACT_OCR_RUNNING
+        failed = contract_id in CONTRACT_OCR_FAILED
+    if running or contract_status == "processing":
+        return "processing"
+    if failed:
+        return "failed"
+    return "pending"
+
+
+def registry_compare_status(registry_id, registry_status, has_data):
+    if has_data or registry_status == "completed":
+        return "completed"
+    with BG_OCR_LOCK:
+        running = registry_id in REGISTRY_OCR_RUNNING
+    if running:
+        return "processing"
+    if registry_status == "failed":
+        return "failed"
+    return "pending"
+
+
 # 계약서·등기부 비교 현황 목록 (최신순)
 @app.route("/api/registries/comparisons", methods=["GET"])
 def get_registry_comparisons():
@@ -1023,13 +1146,13 @@ def get_registry_comparisons():
 
     result = []
     for row in rows:
-        c_ready = row["contract_status"] in ("completed", "waiting_input") or bool(row["contract_has_data"])
-        r_ready = row["registry_status"] == "completed" or bool(row["registry_has_data"])
-        if c_ready and r_ready:
+        c_status = contract_compare_status(row["contract_id"], row["contract_status"], bool(row["contract_has_data"]))
+        r_status = registry_compare_status(row["registry_id"], row["registry_status"], bool(row["registry_has_data"]))
+        if c_status == "completed" and r_status == "completed":
             status = "completed"
-        elif row["contract_status"] == "processing" or row["registry_status"] == "processing":
+        elif c_status == "processing" or r_status == "processing":
             status = "processing"
-        elif row["contract_status"] == "failed" or row["registry_status"] == "failed":
+        elif c_status == "failed" or r_status == "failed":
             status = "failed"
         else:
             status = "pending"
@@ -1061,20 +1184,12 @@ def link_registry(registry_id):
     return send({"id": registry_id, "contract_id": contract_id})
 
 
-def is_contract_ready(contract):
-    return contract["status"] in ("completed", "waiting_input") or bool(contract["structured_text"])
-
-
-def is_registry_ready(registry):
-    return registry["status"] == "completed" or bool(registry["structured_text"])
-
-
 def compare_progress_payload(contract, registry):
-    if is_contract_ready(contract) and is_registry_ready(registry):
+    c_status = contract_compare_status(contract["id"], contract["status"], bool(contract["structured_text"]))
+    r_status = registry_compare_status(registry["id"], registry["status"], bool(registry["structured_text"]))
+    if c_status == "completed" and r_status == "completed":
         return compare_runner.compare(conn, contract["id"], registry["id"])
 
-    c_status = "completed" if is_contract_ready(contract) else contract["status"]
-    r_status = "completed" if is_registry_ready(registry) else registry["status"]
     if c_status == "processing" or r_status == "processing":
         status = "processing"
     elif c_status == "failed" or r_status == "failed":
@@ -1088,7 +1203,7 @@ def compare_progress_payload(contract, registry):
     }
 
 
-# 등기부 ↔ 계약서 비교 시작 (안 읽은 문서가 있으면 OCR 읽기부터 실행)
+# 등기부 ↔ 계약서 비교 시작 (사전 OCR이 이미 돌고 있으면 그대로 연동, 안 읽힌 문서는 비교용 OCR만 실행)
 @app.route("/api/registries/<int:registry_id>/compare", methods=["POST"])
 def start_registry_compare(registry_id):
     registry = find_registry(registry_id)
@@ -1106,30 +1221,31 @@ def start_registry_compare(registry_id):
     with conn.cursor() as c:
         c.execute("UPDATE registries SET contract_id = %s WHERE id = %s", (contract_id, registry_id))
 
-    need_contract_ocr = not is_contract_ready(contract) and contract["status"] != "processing"
-    need_registry_ocr = not is_registry_ready(registry) and registry["status"] != "processing"
+    c_status = contract_compare_status(contract_id, contract["status"], bool(contract["structured_text"]))
+    r_status = registry_compare_status(registry_id, registry["status"], bool(registry["structured_text"]))
+    need_contract_ocr = c_status not in ("completed", "processing")
+    need_registry_ocr = r_status not in ("completed", "processing")
 
     if need_contract_ocr or need_registry_ocr:
         problem = parse_runner.setup_problem()
         if problem:
             return send({"error": problem}, 503)
-
-    if need_contract_ocr:
-        full_path(contract)  # 파일 존재 확인
-        contract["status"] = "processing"
-        with conn.cursor() as c:
-            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
-        threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
-
     if need_registry_ocr:
         missing = missing_registry_ocr_env()
         if missing:
             return send({"error": "등기부 OCR 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(missing) + " 값을 넣어 주세요"}, 503)
+
+    if need_contract_ocr:
+        contract_pdf_path = full_path(contract)
+    if need_registry_ocr:
         reg_pdf_path = full_path(registry)
+
+    if need_contract_ocr:
+        start_contract_ocr(contract_id, contract_pdf_path, contract["file_name"])
+
+    if need_registry_ocr:
         registry["status"] = "processing"
-        with conn.cursor() as c:
-            c.execute("UPDATE registries SET status = 'processing' WHERE id = %s", (registry_id,))
-        threading.Thread(target=run_registry_ocr, args=(registry_id, reg_pdf_path, registry["file_name"]), daemon=True).start()
+        start_registry_ocr(registry_id, reg_pdf_path, registry["file_name"])
 
     return send(compare_progress_payload(contract, registry))
 

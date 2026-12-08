@@ -26,10 +26,18 @@ export function TextInput(props) {
 
 // [제목줄]
 export function Header(props) {
+  function handleBack() {
+    if (props.onBack) {
+      props.onBack();
+    } else {
+      router.back();
+    }
+  }
+
   return (
     <View style={{ flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: color.line, backgroundColor: color.bg }}>
       {props.back ? (
-        <TouchableOpacity onPress={function () { router.back(); }} style={{ padding: 4 }}>
+        <TouchableOpacity onPress={handleBack} style={{ padding: 4 }}>
           <Ionicons name="chevron-back" size={24} color={color.text} />
         </TouchableOpacity>
       ) : null}

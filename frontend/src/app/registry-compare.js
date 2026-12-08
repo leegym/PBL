@@ -1,7 +1,7 @@
 // 등기부·계약서 교차 비교 결과 화면
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Platform, ScrollView, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, Platform, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import Notice from "../components/Notice";
@@ -81,40 +81,6 @@ function TargetPairCard(props) {
           </View>
         </View>
       ) : null}
-    </View>
-  );
-}
-
-// 문서별 읽기 상태 줄
-function DocProgressRow(props) {
-  const done = props.status === "completed" || props.status === "waiting_input";
-  const running = props.status === "processing";
-
-  let statusView = <Text style={{ fontSize: 12, color: color.gray }}>대기 중</Text>;
-  if (running) {
-    statusView = (
-      <View style={s.row}>
-        <ActivityIndicator size="small" color={color.main} />
-        <Text style={{ fontSize: 12, color: color.main, marginLeft: 6 }}>읽는 중</Text>
-      </View>
-    );
-  } else if (done) {
-    statusView = (
-      <View style={s.row}>
-        <Ionicons name="checkmark-circle" size={16} color={color.green} />
-        <Text style={{ fontSize: 12, fontWeight: "bold", color: color.green, marginLeft: 4 }}>완료</Text>
-      </View>
-    );
-  }
-
-  return (
-    <View style={[s.row, { paddingVertical: 10 }]}>
-      <Ionicons name={props.icon} size={18} color={color.text} />
-      <View style={{ flex: 1, marginLeft: 8 }}>
-        <Text style={{ fontSize: 13, fontWeight: "bold", color: color.text }} numberOfLines={1}>{props.label}</Text>
-        <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }} numberOfLines={1}>{props.fileName}</Text>
-      </View>
-      {statusView}
     </View>
   );
 }
@@ -394,14 +360,32 @@ export default function RegistryCompareScreen() {
     ]);
   }
 
-  // 뒤로 가기
+  // 뒤로 가기 (비교 중일 때는 항상 홈으로 이동)
   function goBack() {
+    if (processing) {
+      router.navigate("/");
+      return;
+    }
     if (fromMypage) {
       router.back();
     } else {
       router.navigate("/");
     }
   }
+
+  // 안드로이드 기기 뒤로 가기 버튼도 비교 중일 때 홈으로 이동
+  useEffect(function () {
+    if (!processing) {
+      return;
+    }
+    const sub = BackHandler.addEventListener("hardwareBackPress", function () {
+      router.navigate("/");
+      return true;
+    });
+    return function () {
+      sub.remove();
+    };
+  }, [processing]);
 
   // 화면 본문
   let body = null;
@@ -411,26 +395,17 @@ export default function RegistryCompareScreen() {
     body = <ActivityIndicator color={color.main} style={{ marginTop: 40 }} />;
   } else if (processing) {
     body = (
-      <View>
-        <Notice
-          loading
-          title="문서를 읽고 비교하고 있어요"
-          body={"선택한 계약서와 등기부등본에서 핵심 항목을 추출하고 있어요.\n화면을 나가도 마이페이지 '계약서·등기부 비교 현황'에서 다시 확인할 수 있어요."}
-        />
-        {data.contract && data.registry ? (
-          <View style={[s.box, { paddingHorizontal: 14, paddingVertical: 6, marginTop: 12 }]}>
-            <DocProgressRow icon="document-text-outline" label="부동산 계약서" fileName={data.contract.file_name} status={data.contract.status} />
-            <View style={{ height: 1, backgroundColor: color.line }} />
-            <DocProgressRow icon="library-outline" label="등기부등본" fileName={data.registry.file_name} status={data.registry.status} />
-          </View>
-        ) : null}
-      </View>
+      <Notice
+        loading
+        title="비교 중입니다..."
+        body={"계약서와 등기부등본을 분석해 핵심 항목을 비교하고 있어요.\n다 끝나면 비교 결과가 바로 나타나요.\n화면을 나가도 마이페이지 '계약서·등기부 비교 내역'에서 확인할 수 있어요."}
+      />
     );
   } else if (data.status === "failed") {
     body = (
       <Notice
         icon="alert-circle-outline"
-        title="문서 읽기에 실패했어요"
+        title="비교에 실패했어요"
         body="스캔 상태나 네트워크를 확인한 뒤 다시 비교하기를 눌러 주세요."
         button="다시 비교하기"
         onPress={retryCompare}

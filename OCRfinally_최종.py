@@ -2,26 +2,26 @@ import os
 import shutil
 import re
 import json
-import hmac
-import hashlib
+#import hmac
+#import hashlib
 import tempfile
-import platform
+#import platform
 from datetime import datetime
-import cv2
-import numpy as np
+#import cv2
+#import numpy as np
 import requests
 import psycopg2
 from psycopg2.extras import Json
 from dotenv import load_dotenv
-from PIL import Image, ImageDraw, ImageFont
-import pymupdf
-import easyocr
+#from PIL import Image, ImageDraw, ImageFont
+import fitz 
+#import easyocr
 from openai import OpenAI
 
 # ==========================================
 # 1. 환경 설정 및 초기화
 # ==========================================
-for env_path in ["life_server/.env", "board_server/.env", ".env"]:
+for env_path in ["board_server/.env", "life_server/.env", ".env"]:
     if os.path.exists(env_path):
         load_dotenv(env_path)
         print(f"로드된 설정 파일: {env_path}")
@@ -40,7 +40,7 @@ if not DB_PASSWORD or not API_KEY:
     raise ValueError("❌ .env 파일에 DB_PASSWORD 또는 UPSTAGE_API_KEY가 누락되었습니다.")
 
 client = OpenAI(api_key=API_KEY, base_url="https://api.upstage.ai/v1")
-local_ocr = easyocr.Reader(['ko', 'en'], gpu=False)
+# local_ocr = easyocr.Reader(['ko', 'en'], gpu=False)
 
 def get_db_connection():
     return psycopg2.connect(
@@ -53,8 +53,7 @@ def get_db_connection():
         connect_timeout=10,
     )
 
-def hash_name(raw_name: str) -> str:
-    """이름 공백 제거 후 일관된 SHA-256 해시 토큰 생성 (계약서-등기부 비교용)"""
+"""def hash_name(raw_name: str) -> str:
     clean = re.sub(r'\s+', '', raw_name)
     digest = hmac.new(HASH_SALT, clean.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
     return f"HASH_{digest}"
@@ -73,7 +72,7 @@ def get_korean_font(size: int = 16):
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
     return ImageFont.load_default()
-
+"""
 
 # ==========================================
 # 2. 추출 스키마 (DB 명세서 반영)
@@ -274,7 +273,7 @@ def prepare_images(file_path: str, temp_dir: str) -> list[str]:
     image_paths = []
 
     if ext == ".pdf":
-        doc = pymupdf.open(file_path)
+        doc = fitz.open(file_path)
         for idx, page in enumerate(doc):
             pix = page.get_pixmap(dpi=150)
             img_path = os.path.join(temp_dir, f"page_{idx + 1}.png")
@@ -288,12 +287,7 @@ def prepare_images(file_path: str, temp_dir: str) -> list[str]:
 
     return image_paths
 
-def mask_and_hash_image(image_path: str, doc_type: str) -> str:
-    """
-    - 주민번호/연락처/계좌번호: 검은색 사각형으로 영구 삭제
-    - 성명/소유자: 일관된 SHA-256 해시값(HASH_xxxx)을 이미지에 덮어써서
-      DB에 해시값 그대로 저장하고 계약서-등기부 대조가 가능하도록 처리
-    """
+"""def mask_and_hash_image(image_path: str, doc_type: str) -> str:
     # 1. EasyOCR로 텍스트 및 좌표 추출
     results = local_ocr.readtext(image_path)
     if not results:
@@ -403,7 +397,7 @@ def mask_and_hash_image(image_path: str, doc_type: str) -> str:
     img_result = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
     cv2.imwrite(masked_path, img_result)
     return masked_path
-
+"""
 def parse_to_markdown_from_images(masked_image_paths: list[str]) -> str:
     url = "https://api.upstage.ai/v1/document-digitization"
     headers = {"Authorization": f"Bearer {API_KEY}"}
@@ -601,14 +595,14 @@ def process_and_save(
         print("1. PDF/이미지 페이지 변환 중...")
         raw_images = prepare_images(file_path, temp_dir)
 
-        print(f"2. 로컬 OCR 마스킹 중... (총 {len(raw_images)}페이지)")
+        """print(f"2. 로컬 OCR 마스킹 중... (총 {len(raw_images)}페이지)")
         masked_images = []
         for idx, img in enumerate(raw_images, 1):
             print(f"   - {idx}/{len(raw_images)} 페이지 처리 중...")
             masked_images.append(mask_and_hash_image(img, doc_type))
-
+        """
         print("3. Upstage Document Parse로 원문 추출 중...")
-        markdown_content = parse_to_markdown_from_images(masked_images)
+        markdown_content = parse_to_markdown_from_images(raw_images)
 
         print("4. Solar Pro 4로 스키마 기반 구조화 중...")
         extracted_data = solar_organize(markdown_content, doc_type=doc_type)
