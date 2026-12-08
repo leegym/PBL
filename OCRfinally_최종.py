@@ -291,7 +291,7 @@ def prepare_images(file_path: str, temp_dir: str) -> list[str]:
     # 1. EasyOCR로 텍스트 및 좌표 추출
     results = local_ocr.readtext(image_path)
     if not results:
-        return image_path
+        return image_path   
 
     img_cv = cv2.imread(image_path)
     img_pil = Image.fromarray(cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB))
