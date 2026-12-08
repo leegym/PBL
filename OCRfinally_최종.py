@@ -14,14 +14,14 @@ import psycopg2
 from psycopg2.extras import Json
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
-import fitz 
+import pymupdf
 import easyocr
 from openai import OpenAI
 
 # ==========================================
 # 1. 환경 설정 및 초기화
 # ==========================================
-for env_path in ["board_server/.env", "life_server/.env", ".env"]:
+for env_path in ["life_server/.env", "board_server/.env", ".env"]:
     if os.path.exists(env_path):
         load_dotenv(env_path)
         print(f"로드된 설정 파일: {env_path}")
@@ -274,7 +274,7 @@ def prepare_images(file_path: str, temp_dir: str) -> list[str]:
     image_paths = []
 
     if ext == ".pdf":
-        doc = fitz.open(file_path)
+        doc = pymupdf.open(file_path)
         for idx, page in enumerate(doc):
             pix = page.get_pixmap(dpi=150)
             img_path = os.path.join(temp_dir, f"page_{idx + 1}.png")

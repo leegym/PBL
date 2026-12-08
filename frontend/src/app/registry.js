@@ -1,6 +1,6 @@
 // 등기부 분석: 위는 부동산 계약서, 아래는 등기부등본
 import { Ionicons } from "@expo/vector-icons";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Image, Platform, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
@@ -19,17 +19,22 @@ export default function Registry() {
   const [contractId, setContractId] = useState(null); // 고른 계약서 (1개)
   const [registryId, setRegistryId] = useState(null); // 고른 등기부 (1개)
   const [analyzing, setAnalyzing] = useState(false);
+  const processingRef = useRef(false);
 
   async function load() {
     if (!isLoggedIn) {
       setContracts([]);
       setRegistries([]);
       setError("");
+      processingRef.current = false;
       return;
     }
     try {
       const c = await api("/api/contracts");
       const r = await api("/api/registries");
+      processingRef.current =
+        c.some(function (x) { return x.status === "processing"; }) ||
+        r.some(function (x) { return x.status === "processing"; });
       setContracts(c);
       setRegistries(r);
       // 지워진 항목은 선택 해제
@@ -41,9 +46,13 @@ export default function Registry() {
     }
   }
 
-  // 보일 때 갱신
+  // 보일 때 갱신 + 읽는 중인 문서가 있으면 3초마다 확인
   useFocusEffect(useCallback(function () {
     load();
+    const timer = setInterval(function () {
+      if (processingRef.current) load();
+    }, 3000);
+    return function () { clearInterval(timer); };
   }, [isLoggedIn]));
 
   // 올리기 화면으로 이동 (계약서: /upload, 등기부: /upload?type=registry)

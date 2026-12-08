@@ -210,7 +210,7 @@ export default function MyPage() {
             <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
             <View style={[s.row, { marginTop: 16, marginBottom: 10 }]}>
               <Ionicons name="git-compare-outline" size={18} color={color.text} />
-              <Text style={[s.sectionTitle, { fontSize: 15, marginLeft: 6 }]}>계약서·등기부 비교 현황</Text>
+              <Text style={[s.sectionTitle, { fontSize: 15, marginLeft: 6 }]}>계약서·등기부 비교 내역</Text>
             </View>
             {comparisons.length === 0 ? (
               <Text style={{ fontSize: 13, color: "#aaa", marginBottom: 4 }}>{"비교를 요청한 내역이 없어요. 등기부 비교 메뉴에서 '비교하기'를 눌러 보세요."}</Text>
