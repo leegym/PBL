@@ -34,11 +34,19 @@ function Section(props) {
 function HomeBanner(props) {
   const data = props.data;
   if (data.residence) {
+    // 못 읽은 값이 있으면 기본값(주소 빈칸·월세 0원·계약 기간 2년)으로 넣었으니 고치라고 안내
+    const fix = data.home_problem && data.residence.is_current;
     return (
-      <TouchableOpacity style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]} onPress={function () { router.push("/mypage"); }}>
+      <TouchableOpacity style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]}
+        onPress={function () { router.push(fix ? "/home-edit" : "/mypage"); }}>
         <Ionicons name="home" size={20} color={color.main} />
-        <Text style={{ flex: 1, fontSize: 14, color: color.text, marginLeft: 8 }}>마이페이지 내 집 정보에 자동으로 넣었어요</Text>
-        <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>보러 가기 ›</Text>
+        <View style={{ flex: 1, marginLeft: 8 }}>
+          <Text style={{ fontSize: 14, color: color.text }}>내 집 정보</Text>
+          {data.home_problem ? (
+            <Text style={{ fontSize: 12, color: color.orange, marginTop: 4 }}>{data.home_problem} 기본값으로 넣었어요. 확인해 주세요</Text>
+          ) : null}
+        </View>
+        <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main, marginLeft: 8 }}>{fix ? "고치러 가기 ›" : "보러 가기 ›"}</Text>
       </TouchableOpacity>
     );
   }
@@ -97,8 +105,7 @@ export default function ContractInfo() {
   } else if (!data) {
     body = <ActivityIndicator color={color.main} style={{ marginTop: 40 }} />;
   } else if (analyzing) {
-    body = <Notice loading title="계약서를 읽고 있어요"
-      body={"다 읽으면 이 화면에 내용이 나와요.\n화면을 나가도 마이페이지 '파일별 분석 진행 현황'에서 확인할 수 있어요."} />;
+    body = <Notice loading title="계약서를 분석하고 있어요" />;
   } else if (data.status === "failed") {
     body = <Notice icon="alert-circle-outline" title="계약서를 읽지 못했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
   } else if (!isAnalyzed(data.status)) {

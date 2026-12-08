@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import threading
+from datetime import date, timedelta
 
 from psycopg2.extras import Json
 
@@ -132,38 +133,76 @@ def area_of(text):
     return None
 
 
-# 내 집 정보를 못 채우는 이유 (채울 수 있으면 None)
+LEASE_YEARS = 2  # 계약 기간을 못 읽었을 때 채우는 기간 (주택 임대차 기본 2년)
+
+
+# n년 뒤 같은 날 (2월 29일 → 28일)
+def years_later(day, years):
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:
+        return day.replace(year=day.year + years, day=28)
+
+
+# 받침 따라 을/를 ("월세" → "월세를", "계약 기간" → "계약 기간을")
+def object_of(word):
+    code = ord(word[-1]) - 0xAC00
+    return word + ("을" if 0 <= code < 11172 and code % 28 else "를")
+
+
+# 내 집 정보 중 못 읽은 항목 (다 읽었으면 빈 목록)
 # columns: contract_columns 결과나 contracts 행 (property_address, lease_start, lease_end, monthly_rent)
-def home_problem(columns, kind):
+def unread_fields(columns, kind):
+    fields = []
     if not columns["property_address"]:
-        return "주소를 읽지 못해서"
-    if not (columns["lease_start"] and columns["lease_end"]):
-        return "계약 기간을 읽지 못해서"
-    if columns["monthly_rent"] is None and kind != "전세":  # 월세인데 금액을 못 읽으면 0원으로 넣지 않음
-        return "월세 금액을 읽지 못해서"
-    return None
+        fields.append("주소")
+    start, end = columns["lease_start"], columns["lease_end"]
+    if not (start and end and end > start):
+        fields.append("계약 기간")
+    if columns["monthly_rent"] is None and kind != "전세":
+        fields.append("월세")
+    return fields
 
 
-# 내 집 정보 값 (못 채우면 None과 이유)
+# 못 읽어서 기본값으로 넣은 항목 안내 (다 읽었으면 None), 예: "월세를 읽지 못해서"
+def home_problem(columns, kind):
+    fields = unread_fields(columns, kind)
+    if not fields:
+        return None
+    return ", ".join(fields[:-1] + [object_of(fields[-1])]) + " 읽지 못해서"
+
+
+# 계약 기간 (못 읽은 쪽은 2년 기준으로 채움, 둘 다 없으면 계약일(없으면 오늘)부터 2년)
+def lease_of(columns):
+    start, end = columns["lease_start"], columns["lease_end"]
+    if start and end and end > start:
+        return start, end
+    if not start and end:
+        return years_later(end, -LEASE_YEARS) + timedelta(days=1), end
+    start = start or columns.get("contract_date") or date.today()
+    return start, years_later(start, LEASE_YEARS) - timedelta(days=1)
+
+
+# 내 집 정보 값 + 못 읽어서 기본값으로 넣은 항목 안내 (다 읽었으면 None)
+# 못 읽은 값: 주소는 빈칸, 월세는 0원, 계약 기간은 2년으로 채움 (DB에서 비울 수 없는 칸이라)
 def residence_values(data, columns, campus):
-    problem = home_problem(columns, data.get("계약구분"))
-    if problem:
-        return None, problem
+    address = columns["property_address"] or ""
+    lease_start, lease_end = lease_of(columns)
     return {
-        "address": columns["property_address"],
-        "dong": dong_of(columns["property_address"]),
+        "address": address,
+        "dong": dong_of(address),
         "campus": campus if campus in ("gajwa", "chilam") else None,
         "room_type": room_type_of(data.get("구조_용도")),
         "area_m2": area_of(data.get("면적")),
         "deposit": columns["deposit"] or 0,
-        "monthly_rent": columns["monthly_rent"] or 0,  # 전세면 0
-        "lease_start": columns["lease_start"],
-        "lease_end": columns["lease_end"],
-    }, None
+        "monthly_rent": columns["monthly_rent"] or 0,  # 전세이거나 못 읽으면 0
+        "lease_start": lease_start,
+        "lease_end": lease_end,
+    }, home_problem(columns, data.get("계약구분"))
 
 
-# DB 저장: 계약서 칸 채우기 + 내 집 정보 자동 채우기 (커밋은 부르는 쪽에서)
-# 반환: (contracts.status, 내 집 정보를 못 채운 이유 또는 None)
+# DB 저장: 계약서 칸 채우기 + 내 집 정보 자동 채우기 (못 읽은 값이 있어도 채움, 커밋은 부르는 쪽에서)
+# 반환: (contracts.status, 못 읽어서 기본값으로 넣은 항목 안내 또는 None)
 def save(cur, contract_id, user_id, markdown, data):
     columns = contract_columns(data)
     cur.execute(
@@ -181,8 +220,6 @@ def save(cur, contract_id, user_id, markdown, data):
     campus = user["campus"] if user else None
 
     home, reason = residence_values(data, columns, campus)
-    if home is None:
-        return columns["status"], reason
 
     # 이 계약서로 만든 집이 있으면 고치고, 없으면 새로 (가장 최근에 읽은 계약서가 '지금 사는 집')
     cur.execute("SELECT id FROM residences WHERE user_id = %s AND contract_id = %s ORDER BY id DESC LIMIT 1",
@@ -197,4 +234,4 @@ def save(cur, contract_id, user_id, markdown, data):
         cur.execute("INSERT INTO residences (user_id, contract_id, " + ", ".join(names) + ", is_current) VALUES (%s, %s, "
                     + ", ".join(["%s"] * len(names)) + ", true)",
                     [user_id, contract_id] + [home[name] for name in names])
-    return columns["status"], None
+    return columns["status"], reason

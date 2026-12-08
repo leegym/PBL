@@ -241,7 +241,7 @@ export default function MyPage() {
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 12, color: color.gray }}>지금 사는 집</Text>
             <Text style={{ fontSize: 16, fontWeight: "bold", color: color.text, marginTop: 2 }} numberOfLines={2}>
-              {home ? home.address : "등록된 집이 없어요"}
+              {home ? home.address || "주소를 읽지 못했어요 (수정에서 적어 주세요)" : "등록된 집이 없어요"}
             </Text>
             {!home && isLoggedIn ? (
               <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서를 분석하면 자동으로 채워져요</Text>

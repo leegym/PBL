@@ -698,7 +698,7 @@ def run_parse(contract):
                     status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
             finally:
                 db.close()
-            print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보", "채움" if reason is None else "못 채움(" + reason + ")")
+            print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
         except Exception as e:
             print("[읽기 실패] 계약서", contract_id, ":", e)
             traceback.print_exc()
@@ -742,7 +742,7 @@ def run_analysis(contract):
                 c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
 
 
-# 분석 요청 (지금은 계약서 읽기)
+# 분석 요청 (지금은 계약서 읽기만)
 @app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
 def analyze_contract(contract_id):
     contract = find_contract(contract_id)
@@ -754,10 +754,14 @@ def analyze_contract(contract_id):
         problem = parse_runner.setup_problem()
         if problem:
             return send({"error": problem}, 503)
+        full_path(contract)  # 파일 존재 확인
+
+        with conn.cursor() as c:  # 같은 요청이 두 번 와도 한 번만 시작
+            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s AND status = %s", (contract_id, status))
+            started = c.rowcount == 1
+        if started:
+            threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
         status = "processing"
-        with conn.cursor() as c:
-            c.execute("UPDATE contracts SET status = %s WHERE id = %s", (status, contract_id))
-        threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
     return send({"id": contract_id, "status": status})
 
 
@@ -786,8 +790,9 @@ def get_contract_parsed(contract_id):
         "property_address": contract["property_address"],
         "details": contract["structured_text"] or {},  # 채희 님 코드가 뽑은 항목 전체 (계약구분, 면적, 특약사항 …)
         "residence": home,
-        # 내 집 정보를 못 채운 이유 (예: "월세 금액을 읽지 못해서")
-        "home_problem": None if home else parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
+        # 계약서에서 못 읽은 내 집 정보 항목 (예: "월세를 읽지 못해서", 다 읽었으면 None)
+        # 내 집 정보가 있으면 그 항목은 기본값으로 넣은 것, 없으면 예전에 그 이유로 못 넣은 것
+        "home_problem": parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
     })
 
 
