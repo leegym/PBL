@@ -192,7 +192,7 @@ export default function MyPage() {
               {isLoggedIn ? "로그아웃" : "로그인"}
             </Text>
           </TouchableOpacity>
-        </View>
+        </View> 
         <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
         {/* 파일별 분석 진행 현황 */}
         {isLoggedIn ? (
