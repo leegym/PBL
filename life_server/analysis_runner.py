@@ -1,160 +1,137 @@
-# 계약서 AI 분석 실행 (life_server ↔ 팀원 분석 코드 연결)
-# 분석 코드 위치: 프로젝트 루트의 extract_targets.py, pipeline.py(judgeRules), explainer.py, rag_search.py ...
-# 흐름: PDF 글자 추출 → 특약 추출(extract_targets) → 규칙표 판정(judge_all) → RAG·설명(analyze_clauses)
-#       → contract_findings에 넣을 행으로 변환
+# 계약서 AI 위험 분석 실행 (life_server ↔ 진철 님 분석 코드 연결)
+# 분석 코드 위치: 프로젝트 루트의 contract_analysis_final/src (함수만 빌려 씀, 파일은 안 고침)
+# 흐름: contracts.structured_text의 '특약사항'(계약서 읽기 parse_runner가 채움)
+#       → 규칙표 판정 → RAG·설명 생성(pipeline.run) → contract_findings 저장 → 종합 위험도
+# ※ 팀원 코드는 분석 실패 특약을 Z·unknown·error로, 참고 판례를 등급과 상관없이 저장하는데
+#   지금 공유 DB 제약이 그 값을 막아서, 저장할 때만 DB에 맞게 바꿈 (DB 스키마·팀원 파일은 그대로)
+import importlib
+import importlib.util
 import os
 import sys
+import threading
 
-import pymupdf
+from psycopg2.extras import Json, execute_values
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT_DIR not in sys.path:
-    sys.path.insert(0, ROOT_DIR)  # 루트의 분석 코드를 import 하려고
+SRC_DIR = os.path.join(ROOT_DIR, "contract_analysis_final", "src")
 
 # 분석에 꼭 필요한 .env 값 (life_server/.env)
-REQUIRED_ENV = ["GOOGLE_API_KEY", "MODEL_NAME", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"]
+REQUIRED_ENV = ["GOOGLE_API_KEY", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"]
+# 꼭 필요한 파이썬 패키지 (불러오는 이름: 설치하는 이름)
+REQUIRED_PACKAGES = {"google.genai": "google-genai", "psycopg": "psycopg[binary]", "pydantic": "pydantic"}
+# 분석 코드 파일 (루트에도 같은 이름 파일이 있어서 이 폴더에서 불러왔는지 확인함)
+ANALYSIS_MODULES = ["pipeline", "judge_rule_final", "explainer", "rag_search", "reranker"]
 
-GRADE_TO_LEVEL = {"위험": "risk", "주의": "caution", "일반": "normal"}
-
-# 규칙표에 안 걸려 대분류가 없을 때: 특약 추출 분류 → 대분류(A~F)
-CATEGORY_TO_MAJOR = {
-    "계약기간": "A", "계약해지": "A",
-    "보증금": "B",
-    "차임": "C", "관리비": "C",
-    "수선의무": "D", "원상복구": "D",
-    "특약": "F",
-}
-
-DEFAULT_TITLE = {"risk": "위험한 특약", "caution": "확인이 필요한 특약", "normal": "큰 문제 없는 특약"}
+_modules = None
+_modules_lock = threading.Lock()
 
 
-# 분석 준비 안 된 값 목록 (비어 있으면 분석 가능)
-def missing_env():
-    return [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
+def installed(module):
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
 
 
-MIN_TEXT = 30  # 이보다 글자가 적으면 스캔본으로 보고 OCR
-
-# 스캔·사진 PDF 글자 읽기 (Gemini, GOOGLE_API_KEY 사용)
-OCR_MODEL = "gemini-3.8-flash"  # 팀원 분석 코드와 같은 모델
-OCR_PROMPT = (
-    "이 PDF는 스캔하거나 사진으로 찍은 부동산 임대차 계약서예요.\n"
-    "모든 페이지의 글자를 위에서 아래 순서대로 원문 그대로 옮겨 적으세요.\n"
-    "- 요약, 설명, 고쳐 쓰기 없이 글자만 출력\n"
-    "- 표는 한 행을 한 줄로\n"
-    "- 체크된 칸은 ☑, 빈 칸은 □\n"
-    "- 읽을 글자가 없으면 아무것도 출력하지 않기"
-)
-
-
-def ocr_text(path):
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
-    with open(path, "rb") as f:
-        pdf = types.Part.from_bytes(data=f.read(), mime_type="application/pdf")
-    response = client.models.generate_content(model=OCR_MODEL, contents=[pdf, OCR_PROMPT])
-    return response.text or ""
+# 준비 안 된 것 → 안내 문구 (준비됐으면 "")
+def setup_problem():
+    env = [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
+    packages = [pkg for module, pkg in REQUIRED_PACKAGES.items() if not installed(module)]
+    if env:
+        return "계약서 분석 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(env) + " 값을 넣어 주세요"
+    if packages:
+        return "계약서 분석에 필요한 프로그램이 없어요. pip install " + " ".join(packages) + " 를 실행해 주세요"
+    if not os.path.isdir(SRC_DIR):
+        return "분석 코드(contract_analysis_final/src)를 찾을 수 없어요"
+    return ""
 
 
-# PDF 글자 추출 (글자가 없는 스캔본은 OCR)
-def pdf_text(path):
-    with pymupdf.open(path) as pdf:
-        text = "\n".join(page.get_text() for page in pdf)
-    if len(text.strip()) >= MIN_TEXT:
-        return text
-
-    print("[OCR] PDF에 글자가 없어서 Gemini로 읽어요:", os.path.basename(path))
-    text = ocr_text(path)
-    if len(text.strip()) < MIN_TEXT:
-        raise ValueError("PDF에서 글자를 읽지 못했어요. 스캔 상태를 확인해 주세요")
-    return text
+def same_dir(module, folder):
+    here = os.path.dirname(os.path.abspath(module.__file__))
+    return os.path.normcase(here) == os.path.normcase(folder)
 
 
-def major_of(rule, target):
-    major = (rule or {}).get("major_category") or ""
-    if len(major) == 1 and major in "ABCDEF":
-        return major
-    category = (target or {}).get("category")
-    category = getattr(category, "value", category) or ""  # Enum이면 값만
-    return CATEGORY_TO_MAJOR.get(str(category), "F")
+# 분석 코드 불러오기 (처음 한 번만) → (pipeline, judge_rule_final)
+def modules():
+    global _modules
+    with _modules_lock:
+        if _modules is None:
+            if SRC_DIR in sys.path:
+                sys.path.remove(SRC_DIR)
+            sys.path.insert(0, SRC_DIR)  # 루트의 같은 이름 파일보다 먼저 찾게
+            pipeline = importlib.import_module("pipeline")
+            judge = importlib.import_module("judge_rule_final")
+            wrong = [name for name in ANALYSIS_MODULES if name in sys.modules and not same_dir(sys.modules[name], SRC_DIR)]
+            if wrong:
+                raise ImportError("분석 코드를 잘못된 곳에서 불러왔어요: " + ", ".join(wrong) + " (서버를 다시 켜 주세요)")
+            _modules = (pipeline, judge)
+    return _modules
 
 
-# 분석 결과 → contract_findings 행 목록
-def to_rows(targets, rule_results, results):
-    target_by_id = {t["target_id"]: t for t in targets}
-    rule_by_id = {r["target_id"]: r for r in rule_results}
-    rows = []
-
-    for no, r in enumerate(results, start=1):
-        target = target_by_id.get(r["target_id"], {})
-        rule = rule_by_id.get(r["target_id"])
-        level = GRADE_TO_LEVEL.get(r.get("grade"))
-        failed = level is None  # 이 특약만 분석 실패
-
-        if failed:
-            level = "caution"
-        basis = r.get("basis") or []
-        rule_ids = (rule or {}).get("matched_rule_ids") or []
-
-        # 규칙표로 정해졌고 근거 조문이 있으면 'rule', 그 외(RAG·LLM 판단, 실패)는 'llm_adjust'
-        if r.get("path") == "rule" and rule_ids and basis:
-            decided_by, rule_id = "rule", rule_ids[0]
-        else:
-            decided_by, rule_id = "llm_adjust", None
-
-        rows.append({
-            "clause_no": no,
-            "unit_index": 1,
-            "category_major": major_of(rule, target),
-            "category_minor": (rule or {}).get("sub_type") or "기타",
-            "level": level,
-            "decided_by": decided_by,
-            "rule_id": rule_id,
-            "review_priority": level == "caution" and bool(r.get("needs_check")),
-            "title": "분석하지 못한 특약" if failed else (r.get("headline") or DEFAULT_TITLE[level]),
-            "body": r.get("explanation") or "설명을 만들지 못했어요.",
-            "fix_suggestion": r.get("tip") or None,
-            "target_clause": target.get("clause_text") or "",
-            "target_summary": target.get("summary_text") or None,
-            "evidence": basis or None,
-            "order_no": no,
-            "extracted": (rule or {}).get("form_values") or None,
-            "judgment_log": {
-                "path": r.get("path"),
-                "grade": r.get("grade"),
-                "needs_check": r.get("needs_check"),
-                "matched_rule_ids": rule_ids,
-                "opinion_grades": r.get("opinion_grades") or [],
-                "precedents": r.get("precedents") or [],
-            },
-        })
-    return rows
+# 저장 행을 지금 DB 제약에 맞춤
+def fit_row(row):
+    row = dict(row)
+    # 분석 실패 특약: DB에 없는 값(Z·unknown·error) 대신 '주의'로 (제목은 "분석하지 못한 특약" 그대로)
+    if row["decided_by"] == "error":
+        row.update({"category_major": "F", "level": "caution", "decided_by": "llm_adjust"})
+    # DB는 판례(case_refs)를 '판례상 다툼 소지'일 때만 받음 → 그 외에는 extracted로 옮겨 둠
+    if row["case_refs"] and not row["precedent_dispute"]:
+        row["extracted"] = dict(row["extracted"] or {}, case_refs=row["case_refs"])
+        row["case_refs"] = None
+    return row
 
 
-# 종합 위험도: 특약 중 가장 높은 등급
-def overall_of(rows):
-    levels = {row["level"] for row in rows}
-    if "risk" in levels:
-        return "risk"
-    if "caution" in levels:
-        return "caution"
+# contract_findings 저장 (팀원 pipeline.save_results와 같은 순서·SQL, 값만 DB 제약에 맞춤, 커밋은 부르는 쪽에서)
+def save(conn, contract_id, targets, rule_results, analyses):
+    pipeline, judge = modules()
+
+    # 1) 규칙표 행 (그 계약의 기존 결과를 지우고 넣음). 주의가 아니면 참고 판례는 빼고 저장 (위 DB 제약)
+    rules_for_db = [r if r.get("grade") == "주의" else dict(r, precedents=[]) for r in rule_results]
+    judge.save_rule_results_to_db(
+        conn, contract_id, pipeline.rule_list_for_save(targets, rules_for_db),
+        clause_texts={t["target_id"]: t["clause_text"] for t in targets}, replace_existing=True, commit=False,
+    )
+
+    with conn.cursor() as cur:
+        # 2) 규칙표 행에 LLM 보충(요약·팁·근거 설명) 덮어쓰기
+        for u in pipeline.rule_note_updates(targets, rule_results, analyses):
+            cur.execute(pipeline.UPDATE_RULE_SQL, (u["title"], u["fix_suggestion"], Json(u["evidence"]) if u["evidence"] else None,
+                                                   contract_id, u["clause_no"], u["unit_index"]))
+
+        # 3) RAG 경로·분석 실패 행
+        rows = [fit_row(row) for row in pipeline.build_rows(contract_id, targets, rule_results, analyses)]
+        if rows:
+            values = [tuple(Json(row[c]) if c in pipeline.JSON_COLUMNS and row[c] is not None else row[c] for c in pipeline.COLUMNS)
+                      for row in rows]
+            execute_values(cur, pipeline.INSERT_SQL, values)
+
+
+# 종합 위험도: 저장된 특약 중 가장 높은 등급 (특약이 없으면 normal)
+def overall_of(conn, contract_id):
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT level FROM contract_findings WHERE contract_id = %s", (contract_id,))
+        levels = {row[0] for row in cur.fetchall()}
+    for level in ("risk", "caution"):
+        if level in levels:
+            return level
     return "normal"
 
 
-# PDF 하나 분석 → (종합 위험도, 행 목록)
-def analyze(path):
-    # 무거운 분석 코드는 실제로 분석할 때만 불러옴 (키 없이도 서버는 켜지게)
-    from extract_targets import extract_targets
-    from pipeline import judge_all
-    from explainer import analyze_clauses
+# 계약서 하나 분석 → contract_findings 저장 (커밋은 부르는 쪽에서), 반환: (종합 위험도, 특약 수)
+# conn: psycopg2 연결 (팀원 함수가 기본 cursor로 row[0]을 읽으므로 RealDictCursor 연결은 안 됨)
+def analyze(conn, contract_id):
+    pipeline, judge = modules()
 
-    text = pdf_text(path)
-    targets = extract_targets(text) or []
+    targets = [{"target_id": tid, "clause_text": text} for tid, text in judge.fetch_special_terms_from_db(conn, contract_id)]
+    conn.commit()  # 읽기만 했으니 트랜잭션을 닫음 (분석이 몇 분 걸려도 DB에 트랜잭션을 열어 두지 않게)
     if not targets:
-        return "normal", []
-    rule_results = judge_all(targets)
-    results = analyze_clauses(targets, rule_results)
-    rows = to_rows(targets, rule_results, results)
-    return overall_of(rows), rows
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM contract_findings WHERE contract_id = %s", (contract_id,))
+        return "normal", 0
+
+    rule_results, analyses = pipeline.run(targets)
+    if all(a["path"] == "error" for a in analyses):
+        raise RuntimeError("특약을 하나도 분석하지 못했어요 (Gemini API 키·연결을 확인해 주세요)")
+
+    save(conn, contract_id, targets, rule_results, analyses)
+    return overall_of(conn, contract_id), len(targets)

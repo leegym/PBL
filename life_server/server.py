@@ -27,7 +27,7 @@ from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
 
-import analysis_runner  # 계약서 AI 분석 (지금은 분석하기에 연결 안 함)
+import analysis_runner  # 계약서 AI 위험 분석 (contract_analysis_final 연결, 지금은 분석하기에 연결 안 함)
 import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
 import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
 
@@ -672,74 +672,87 @@ def get_contract(contract_id):
 
 
 # [계약서 분석]
-# 지금 "분석하기"는 계약서 읽기(OCR·파싱)만 함
-#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 읽기 시작
-#   2) parse_runner가 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간 등 저장,
+# 지금 "분석하기"는 계약서 읽기(OCR·파싱)만 함 (특약 위험 분석은 연결 빼 둠)
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 읽기 시작 (run_parse)
+#   2) parse_runner가 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장,
 #      마이페이지 '내 집 정보'(residences) 자동 채움, status는 'completed'(계약일 못 읽으면 'waiting_input')
 #      실패하면 status='failed' (이유는 서버 창에 출력)
-#   3) 앱은 아래 /parsed로 읽은 내용을, /api/residences/current로 내 집 정보를 보여줌
+#   3) 앱은 /parsed로 읽은 내용을, /api/residences/current로 내 집 정보를 보여줌
 #   ※ 읽는 중에 서버를 끄거나 .py 파일이 바뀌어 자동 재시작되면 그 계약서는 '분석 중'으로 멈춤
-# AI 위험 분석(run_analysis, /analysis)은 코드만 남겨 둠 (나중에 다시 연결)
+# 등기부 비교(/api/registries/<id>/compare)에서 계약서를 읽을 때도 run_parse
+#
+# 특약 위험 분석(run_analysis → analysis_runner, 진철 님 contract_analysis_final)과 /analysis는 코드만 남겨 둠
+#   다시 연결하려면: 아래 analyze_contract에서 run_parse 대신 run_analysis를 부르고,
+#   analysis_runner.setup_problem() 검사와 '읽기만 하고 위험 분석은 안 한 계약서'(overall_level 없음)도 받게 하면 됨
 
 PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr가 무거워서 1개씩)
+ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 위험 분석하는 계약서 수
 
 
-# 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
-def run_parse(contract):
+def new_db():
+    return psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+
+
+def mark_failed(contract_id):
+    with conn.cursor() as c:
+        c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+
+
+# 계약서 읽기 → contracts·내 집 정보 저장, 반환: 읽은 뒤 상태(completed / waiting_input)
+# keep_processing: 이어서 위험 분석을 하니 status는 'processing'(분석 중)으로 둠
+def parse_contract(contract, keep_processing=False):
     contract_id = contract["id"]
     with PARSE_SLOTS:
+        print("[읽기 시작] 계약서", contract_id, contract["file_name"])
+        markdown, data = parse_runner.read_document(full_path(contract), "contract")
+
+        db = new_db()
         try:
-            print("[읽기 시작] 계약서", contract_id, contract["file_name"])
-            markdown, data = parse_runner.read_document(full_path(contract), "contract")
-
-            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
-            try:
-                with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
-                    status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
-            finally:
-                db.close()
-            print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
-        except Exception as e:
-            print("[읽기 실패] 계약서", contract_id, ":", e)
-            traceback.print_exc()
-            with conn.cursor() as c:
-                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+            with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+                status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
+                if keep_processing:
+                    c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
+        finally:
+            db.close()
+        print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
+    return status
 
 
-ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 분석하는 계약서 수
+# 뒤에서 계약서 읽기만 (분석하기·등기부 비교에서 씀, 요청 처리와 별도 스레드)
+def run_parse(contract):
+    try:
+        parse_contract(contract)
+    except Exception as e:
+        print("[읽기 실패] 계약서", contract["id"], ":", e)
+        traceback.print_exc()
+        mark_failed(contract["id"])
 
-FINDING_COLUMNS = ["clause_no", "unit_index", "category_major", "category_minor", "level", "decided_by", "rule_id",
-                   "review_priority", "title", "body", "fix_suggestion", "target_clause", "target_summary",
-                   "evidence", "order_no", "extracted", "judgment_log"]
-JSON_COLUMNS = {"evidence", "extracted", "judgment_log"}
 
-
-# 뒤에서 분석 실행 (요청 처리와 별도 스레드, DB 연결도 따로)
+# 뒤에서 분석하기: 읽기(이미 읽었으면 건너뜀) → AI 위험 분석 (요청 처리와 별도 스레드, DB 연결도 따로)
+# ※ 지금은 안 부름 (특약 위험 분석 연결 빼 둠, 위 [계약서 분석] 설명 참고)
 def run_analysis(contract):
     contract_id = contract["id"]
-    with ANALYSIS_SLOTS:
-        try:
-            print("[분석 시작] 계약서", contract_id, contract["file_name"])
-            overall, rows = analysis_runner.analyze(full_path(contract))
+    try:
+        if contract["structured_text"] is None:
+            status = parse_contract(contract, keep_processing=True)
+        else:
+            status = "completed" if contract["contract_date"] else "waiting_input"  # parse_runner와 같은 기준
 
-            db = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
+        with ANALYSIS_SLOTS:
+            print("[위험 분석 시작] 계약서", contract_id, contract["file_name"])
+            db = new_db()
             try:
-                with db, db.cursor() as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
-                    c.execute("DELETE FROM contract_findings WHERE contract_id = %s", (contract_id,))
-                    sql = ("INSERT INTO contract_findings (contract_id, " + ", ".join(FINDING_COLUMNS) + ") VALUES (%s, "
-                           + ", ".join(["%s"] * len(FINDING_COLUMNS)) + ")")
-                    for row in rows:
-                        values = [Json(row[k]) if k in JSON_COLUMNS and row[k] is not None else row[k] for k in FINDING_COLUMNS]
-                        c.execute(sql, [contract_id] + values)
-                    c.execute("UPDATE contracts SET status = 'completed', overall_level = %s WHERE id = %s", (overall, contract_id))
+                with db:  # 저장과 상태 변경을 한 번에 (중간에 실패하면 전부 취소)
+                    overall, count = analysis_runner.analyze(db, contract_id)
+                    with db.cursor() as c:
+                        c.execute("UPDATE contracts SET status = %s, overall_level = %s WHERE id = %s", (status, overall, contract_id))
             finally:
                 db.close()
-            print("[분석 완료] 계약서", contract_id, "특약", len(rows), "개, 종합", overall)
-        except Exception as e:
-            print("[분석 실패] 계약서", contract_id, ":", e)
-            traceback.print_exc()
-            with conn.cursor() as c:
-                c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+        print("[위험 분석 완료] 계약서", contract_id, "특약", count, "개, 종합", overall)
+    except Exception as e:
+        print("[분석 실패] 계약서", contract_id, ":", e)
+        traceback.print_exc()
+        mark_failed(contract_id)
 
 
 # 분석 요청 (지금은 계약서 읽기만)

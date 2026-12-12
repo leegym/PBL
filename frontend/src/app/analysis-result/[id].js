@@ -7,17 +7,24 @@ import { useLocalSearchParams } from "expo-router";
 import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
-import { isAnalyzing, LEVELS } from "../../constants/analysis";
+import { isAnalyzed, isAnalyzing, LEVELS } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
-// 근거 글자로 (법령 목록 [{law_label, article_no, point}] 또는 글자)
+// 법령 이름 (RAG 근거는 law_label, 규칙표 근거는 law_name + law_type: "주택임대차보호법 시행령")
+function lawName(e) {
+  if (e.law_label) return e.law_label;
+  if (!e.law_name) return "";
+  return e.law_type && e.law_type !== "법률" ? e.law_name + " " + e.law_type : e.law_name;
+}
+
+// 근거 글자로 (법령 목록 [{law_label 또는 law_name, article_no, point}] 또는 글자)
 function evidenceText(evidence) {
   if (!evidence) return "";
   const list = Array.isArray(evidence) ? evidence : [evidence];
   return list.map(function (e) {
     if (typeof e === "string") return e;
     if (e && typeof e === "object") {
-      const head = [e.law_label, e.article_no].filter(Boolean).join(" ");
+      const head = [lawName(e), e.article_no].filter(Boolean).join(" ");
       if (head) return e.point ? head + " - " + e.point : head;
       return Object.values(e).filter(function (v) { return typeof v === "string"; }).join(" ");
     }
@@ -131,8 +138,9 @@ export default function AnalysisResult() {
     body = <Notice loading title="계약서를 분석하고 있어요" />;
   } else if (data.status === "failed") {
     body = <Notice icon="alert-circle-outline" title="분석에 실패했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
-  } else if (data.status !== "completed") {
-    body = <Notice icon="document-text-outline" title="아직 분석하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
+  } else if (!isAnalyzed(data.status) || data.overall_level === null) {
+    // 읽기만 하고 위험 분석은 안 한 계약서도 여기서 분석 (등기부 비교에서 읽은 계약서 등)
+    body = <Notice icon="document-text-outline" title="아직 위험 분석을 하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
   } else {
     body = (
       <View>
