@@ -3,11 +3,13 @@ import { View, StyleSheet, Platform, StatusBar } from 'react-native';
 import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import Write_Screen from '../../components/Write_Screen';
 import { useAuth } from '../../context/AuthContext';
+import { useBoardCampus } from '../../constants/boardCampus';
 
 export default function WriteScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { user, requireAuth } = useAuth();
+  const boardCampus = useBoardCampus(user); // 글 쓸 수 있는 캠퍼스 게시판 (내 집 정보 기준)
 
   const rawCampus = Array.isArray(params.campus) ? params.campus[0] : params.campus;
   const initialBoardId =
@@ -35,6 +37,7 @@ export default function WriteScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <Write_Screen
         initialBoardId={initialBoardId}
+        allowedBoardId={boardCampus}
         onSuccess={handleClose}
         onCancel={handleClose}
       />

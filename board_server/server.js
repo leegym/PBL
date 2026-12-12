@@ -263,6 +263,17 @@ app.get('/api/posts/:id', async(req, res) => {
 });
 
 
+// 글 쓸 수 있는 캠퍼스 게시판: 내 집 정보(지금 사는 집)의 캠퍼스, 없으면 가입할 때 고른 캠퍼스 (모르면 null → 막지 않음)
+// 앱(frontend/src/constants/boardCampus.js)도 같은 기준
+const boardCampusOf = async(userId) => {
+    const isCampus = (value) => value === 'gajwa' || value === 'chilam';
+    const home = await client.query('SELECT campus FROM residences WHERE user_id = $1 AND is_current ORDER BY id DESC LIMIT 1', [userId]);
+    if (home.rows[0] && isCampus(home.rows[0].campus)) return home.rows[0].campus;
+    const user = await client.query('SELECT campus FROM users WHERE id = $1', [userId]);
+    if (user.rows[0] && isCampus(user.rows[0].campus)) return user.rows[0].campus;
+    return null;
+};
+
 app.post('/api/posts', async(req, res) => {
     try {
         const { user_id, campus = 'gajwa', post_type = 'free', title, content, image_path = null, is_anonymous = true, } = req.body;
@@ -270,6 +281,11 @@ app.post('/api/posts', async(req, res) => {
             return res.status(401).json({ error: '로그인이 필요한 기능입니다.' });
         }
         const validCampus = campus === 'chilam' ? 'chilam' : 'gajwa';
+        const myCampus = await boardCampusOf(Number(user_id));
+        if (myCampus && myCampus !== validCampus) {
+            const name = myCampus === 'chilam' ? '칠암' : '가좌';
+            return res.status(403).json({ error: `내 집 정보가 ${name}캠퍼스라 ${name}동 게시판에만 글을 쓸 수 있어요` });
+        }
         const validPostType = post_type === 'question' ? 'question' : 'free';
         const dbImage = Array.isArray(image_path) ? JSON.stringify(image_path.slice(0, 5)) : image_path;
         const result = await client.query(`INSERT INTO posts (user_id, campus, post_type, title, content, image_path, is_anonymous) VALUES ($1, $2, $3, $4, $5, $6,$7) RETURNING *`, [Number(user_id), validCampus, validPostType, title, content, dbImage, is_anonymous]);

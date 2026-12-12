@@ -27,7 +27,7 @@ from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
 
-import analysis_runner  # 계약서 AI 위험 분석 (contract_analysis_final 연결, 지금은 분석하기에 연결 안 함)
+import analysis_runner  # 계약서 특약 위험 분석 (진철 님 contract_analysis_final 연결, 분석하기에서 씀)
 import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
 import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
 
@@ -754,18 +754,18 @@ def get_contract(contract_id):
 
 
 # [계약서 분석]
-# 지금 "분석하기"는 계약서 읽기(OCR·파싱)만 함 (특약 위험 분석은 연결 빼 둠)
-#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 읽기 시작 (run_parse)
-#   2) parse_runner가 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장,
-#      마이페이지 '내 집 정보'(residences) 자동 채움, status는 'completed'(계약일 못 읽으면 'waiting_input')
+# "분석하기" = 계약서 읽기(OCR·파싱) → 특약 위험 분석 (run_analysis)
+#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
+#   2) 읽기: 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장,
+#      마이페이지 '내 집 정보'(residences) 자동 채움
+#      계약서를 올릴 때 사전 OCR(run_contract_ocr)로 미리 읽어 뒀으면 그 결과를 씀 (돌고 있으면 끝날 때까지 기다림)
+#   3) 위험 분석: analysis_runner가 진철 님 코드(contract_analysis_final)로 특약사항 분석 → contract_findings 저장
+#   4) 끝나면 status는 'completed'(계약일 못 읽으면 'waiting_input'), contracts.overall_level에 종합 위험도
 #      실패하면 status='failed' (이유는 서버 창에 출력)
-#   3) 앱은 /parsed로 읽은 내용을, /api/residences/current로 내 집 정보를 보여줌
-#   ※ 읽는 중에 서버를 끄거나 .py 파일이 바뀌어 자동 재시작되면 그 계약서는 '분석 중'으로 멈춤
-#   ※ 계약서를 올리거나 등기부 비교를 시작하면 run_contract_ocr(사전 OCR)로 미리 읽어 두고, run_parse는 그 결과를 재사용
-#
-# 특약 위험 분석(run_analysis → analysis_runner, 진철 님 contract_analysis_final)과 /analysis는 코드만 남겨 둠
-#   다시 연결하려면: 아래 analyze_contract에서 run_parse 대신 run_analysis를 부르고,
-#   analysis_runner.setup_problem() 검사와 '읽기만 하고 위험 분석은 안 한 계약서'(overall_level 없음)도 받게 하면 됨
+#   5) 앱은 /parsed로 읽은 내용을, /analysis로 위험 분석 결과를, /api/residences/current로 내 집 정보를 보여줌
+#   ※ 읽기만 하고 위험 분석은 안 한 계약서(예전에 읽은 계약서, overall_level 없음)도 "분석하기"로 위험 분석만 함
+#   ※ 분석 중에 서버를 끄거나 .py 파일이 바뀌어 자동 재시작되면 그 계약서는 '분석 중'으로 멈춤
+# run_parse(읽기만)는 지금 분석하기에서는 안 씀
 
 PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr가 무거워서 1개씩)
 ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 위험 분석하는 계약서 수
@@ -776,27 +776,43 @@ def new_db():
 
 
 def mark_failed(contract_id):
-    with conn.cursor() as c:
-        c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+    db = new_db()
+    try:
+        with db, db.cursor() as c:
+            c.execute("UPDATE contracts SET status = 'failed' WHERE id = %s", (contract_id,))
+    finally:
+        db.close()
 
 
 # 계약서 읽기 → contracts·내 집 정보 저장, 반환: 읽은 뒤 상태(completed / waiting_input) (run_analysis에서 씀)
-# keep_processing: 이어서 위험 분석을 하니 status는 'processing'(분석 중)으로 둠
-def parse_contract(contract, keep_processing=False):
+# 사전 OCR이 돌고 있으면 기다렸다가 그 결과를 씀 (run_parse와 같은 방식)
+# 이어서 위험 분석을 하니 저장한 뒤에도 status는 'processing'(분석 중)으로 둠
+def parse_contract(contract):
     contract_id = contract["id"]
-    with PARSE_SLOTS:
-        print("[읽기 시작] 계약서", contract_id, contract["file_name"])
-        markdown, data = parse_runner.read_document(full_path(contract), "contract")
+    while True:
+        with BG_OCR_LOCK:
+            if contract_id not in CONTRACT_OCR_RUNNING:
+                break
+        time.sleep(0.3)
 
-        db = new_db()
-        try:
-            with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
-                status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
-                if keep_processing:
-                    c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
-        finally:
-            db.close()
-        print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
+    print("[읽기 시작] 계약서", contract_id, contract["file_name"])
+    db = new_db()
+    try:
+        with db, db.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute("SELECT raw_text, structured_text FROM contracts WHERE id = %s", (contract_id,))
+            saved = c.fetchone()
+        if saved and has_valid_contract_ocr(saved["raw_text"], saved["structured_text"]):
+            print("[읽기] 계약서", contract_id, "사전 OCR 결과 사용")
+            markdown, data = saved["raw_text"] or "", saved["structured_text"]
+        else:
+            markdown, data = parse_runner.read_document(full_path(contract), "contract")
+
+        with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+            status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
+            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
+    finally:
+        db.close()
+    print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
     return status
 
 
@@ -850,14 +866,14 @@ def run_parse(contract):
 
 
 # 뒤에서 분석하기: 읽기(이미 읽었으면 건너뜀) → AI 위험 분석 (요청 처리와 별도 스레드, DB 연결도 따로)
-# ※ 지금은 안 부름 (특약 위험 분석 연결 빼 둠, 위 [계약서 분석] 설명 참고)
-def run_analysis(contract):
+# before: 분석하기 누르기 전 status (completed·waiting_input이면 이미 읽은 계약서라 위험 분석만)
+def run_analysis(contract, before):
     contract_id = contract["id"]
     try:
-        if contract["structured_text"] is None:
-            status = parse_contract(contract, keep_processing=True)
+        if before in ("completed", "waiting_input"):
+            status = before
         else:
-            status = "completed" if contract["contract_date"] else "waiting_input"  # parse_runner와 같은 기준
+            status = parse_contract(contract)
 
         with ANALYSIS_SLOTS:
             print("[위험 분석 시작] 계약서", contract_id, contract["file_name"])
@@ -876,7 +892,7 @@ def run_analysis(contract):
         mark_failed(contract_id)
 
 
-# 분석 요청 (지금은 계약서 읽기만)
+# 분석 요청 (읽기 → 특약 위험 분석)
 @app.route("/api/contracts/<int:contract_id>/analyze", methods=["POST"])
 def analyze_contract(contract_id):
     contract = find_contract(contract_id)
@@ -884,17 +900,20 @@ def analyze_contract(contract_id):
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
 
     status = contract["status"]
-    if status in ("pending", "failed"):  # 처음 요청 또는 실패 후 다시 요청
-        problem = parse_runner.setup_problem()
+    read_only = status in ("completed", "waiting_input") and contract["overall_level"] is None  # 읽기만 하고 위험 분석은 안 한 계약서
+    if status in ("pending", "failed") or read_only:  # 처음 요청, 실패 후 다시 요청, 위험 분석만 남은 계약서
+        problem = analysis_runner.setup_problem() or ("" if read_only else parse_runner.setup_problem())
         if problem:
             return send({"error": problem}, 503)
-        full_path(contract)  # 파일 존재 확인
+        if not read_only:
+            full_path(contract)  # 파일 존재 확인
 
         with conn.cursor() as c:  # 같은 요청이 두 번 와도 한 번만 시작
-            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s AND status = %s", (contract_id, status))
+            c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s AND status = %s"
+                      + (" AND overall_level IS NULL" if read_only else ""), (contract_id, status))
             started = c.rowcount == 1
         if started:
-            threading.Thread(target=run_parse, args=(contract,), daemon=True).start()
+            threading.Thread(target=run_analysis, args=(contract, status), daemon=True).start()
         status = "processing"
     return send({"id": contract_id, "status": status})
 
@@ -916,6 +935,7 @@ def get_contract_parsed(contract_id):
         "id": contract_id,
         "file_name": contract["file_name"],
         "status": contract["status"],
+        "overall_level": contract["overall_level"],  # 특약 위험 분석 종합 위험도 (위험 분석 전이면 None)
         "contract_date": contract["contract_date"],
         "deposit": contract["deposit"],
         "monthly_rent": contract["monthly_rent"],

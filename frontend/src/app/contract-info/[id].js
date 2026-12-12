@@ -7,7 +7,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
-import { isAnalyzed, isAnalyzing } from "../../constants/analysis";
+import { isAnalyzed, isAnalyzing, OVERALL } from "../../constants/analysis";
 import { day, isHidden, text, won } from "../../constants/format";
 import { color, s } from "../../constants/styles";
 
@@ -114,12 +114,14 @@ export default function ContractInfo() {
     const d = data.details || {};
     const terms = Array.isArray(d["특약사항"]) ? d["특약사항"] : [];
     const landlord = d["임대인_성명"];
+    const overall = OVERALL[data.overall_level]; // 위험 분석 전(예전에 읽기만 한 계약서)이면 없음
     body = (
       <View>
         <TouchableOpacity style={[s.box, s.row, { padding: 14, marginBottom: 10 }]} onPress={function () { router.push("/analysis-result/" + id); }}>
           <Ionicons name="shield-checkmark-outline" size={20} color={color.main} />
           <Text style={{ flex: 1, fontSize: 14, fontWeight: "bold", color: color.text, marginLeft: 8 }}>특약 위험 분석 결과</Text>
-          <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>보러 가기 ›</Text>
+          {overall ? <Text style={{ fontSize: 13, fontWeight: "bold", color: overall.color, marginRight: 8 }}>위험도 {overall.name}</Text> : null}
+          <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>{overall ? "보러 가기 ›" : "분석하기 ›"}</Text>
         </TouchableOpacity>
         <HomeBanner data={data} />
         {data.status === "waiting_input" ? (

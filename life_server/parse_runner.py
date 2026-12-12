@@ -1,6 +1,6 @@
 # 계약서 읽기(파싱) 실행 (life_server ↔ 채희 님 OCR 코드 연결)
 # 채희 님 코드: 프로젝트 루트의 OCRfinally_최종.py (함수만 빌려 씀, 파일은 안 고침)
-# 흐름: PDF → 페이지 그림 → 이름은 HASH_로 바꾸고 주민번호·연락처·계좌는 가림(easyocr)
+# 흐름: PDF → 페이지 그림 → (가리기: OCR 코드에 mask_and_hash_image가 있을 때만, 지금은 꺼 둠)
 #       → Upstage Document Parse로 글자 읽기 → Solar로 항목 뽑기
 #       → contracts에 저장 + 마이페이지 '내 집 정보'(residences) 자동 채우기
 import importlib.util
@@ -19,7 +19,7 @@ OCR_FILE = os.path.join(ROOT_DIR, "OCRfinally_최종.py")
 # 꼭 필요한 .env 값 (life_server/.env) — 채희 님 코드가 불러올 때 확인함
 REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_PASSWORD"]
 # 꼭 필요한 파이썬 패키지 (불러오는 이름: 설치하는 이름)
-REQUIRED_PACKAGES = {"easyocr": "easyocr", "cv2": "opencv-python", "openai": "openai", "PIL": "pillow"}
+REQUIRED_PACKAGES = {"fitz": "pymupdf", "requests": "requests", "openai": "openai"}
 
 INT_MAX = 2147483647  # DB 금액 칸(INT) 최대값
 
@@ -40,7 +40,7 @@ def setup_problem():
     return ""
 
 
-# 채희 님 코드 불러오기 (처음 한 번만, easyocr 모델을 읽느라 처음엔 오래 걸림)
+# 채희 님 코드 불러오기 (처음 한 번만)
 def ocr_module():
     global _ocr
     with _ocr_lock:
@@ -58,8 +58,10 @@ def read_document(path, doc_type="contract"):
     temp_dir = tempfile.mkdtemp(prefix="parse_")
     try:
         images = ocr.prepare_images(path, temp_dir)
-        masked = [ocr.mask_and_hash_image(image, doc_type) for image in images]
-        markdown = ocr.parse_to_markdown_from_images(masked)
+        mask = getattr(ocr, "mask_and_hash_image", None)  # 가리기 (OCR 코드에서 지금 꺼 둠 → 있을 때만)
+        if mask:
+            images = [mask(image, doc_type) for image in images]
+        markdown = ocr.parse_to_markdown_from_images(images)
         data = ocr.solar_organize(markdown, doc_type=doc_type)
         return markdown, data
     finally:

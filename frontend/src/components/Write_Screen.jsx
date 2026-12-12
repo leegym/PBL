@@ -5,12 +5,14 @@ import { View, Text, TextInput, StyleSheet, TouchableOpacity, KeyboardAvoidingVi
 import { Feather } from '@expo/vector-icons';
 import { createPost, BOARDS } from '../api/boardApi';
 import { useAuth } from '../context/AuthContext';
+import { boardCampusNotice } from '../constants/boardCampus';
 
 
 
 const MAX_IMAGE = 5;
 
-export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCancel }) {
+// allowedBoardId: 글 쓸 수 있는 캠퍼스 게시판 (내 집 정보 기준, 모르면 null → 둘 다 고를 수 있음)
+export default function Write_Screen({ initialBoardId = 'gajwa', allowedBoardId = null, onSuccess, onCancel }) {
   // 통합게시판을 제외한 가좌동, 칠암동 게시판 목록
   const regionBoards = BOARDS.filter((b) => b.id !== 'all' && b.id !== 'listing');
 
@@ -31,6 +33,9 @@ export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCa
       setBoardId(initialBoardId);
     }
   }, [initialBoardId]);
+
+  // 글 쓸 수 있는 게시판이 정해져 있으면 그 게시판으로
+  const targetBoardId = allowedBoardId || boardId;
 
   // 이미지 업로드 모듈 확인
   const pickImagehandle = async () => {
@@ -92,7 +97,7 @@ export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCa
 
       await createPost({
         user_id : user.id,
-        campus: boardId,
+        campus: targetBoardId,
         post_type: 'free',
         title: title.trim(),
         content: content.trim(),
@@ -103,7 +108,7 @@ export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCa
       if (onSuccess) onSuccess();
     } catch (error) {
       console.error('글 작성 오류:', error);
-      setErrorMsg('글 작성 중 문제가 발생.');
+      setErrorMsg(error.message || '글 작성 중 문제가 발생.');
     } finally {
       setIsSubmitting(false);
     }
@@ -158,12 +163,19 @@ export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCa
           <Text style={styles.campusLabel}>게시판 선택</Text>
           <View style={styles.campusGroup}>
             {regionBoards.map((board) => {
-              const isSelected = boardId === board.id;
+              const isSelected = targetBoardId === board.id;
+              const isLocked = Boolean(allowedBoardId) && board.id !== allowedBoardId; // 내 집 정보 캠퍼스가 아닌 게시판
               return (
                 <TouchableOpacity
                   key={board.id}
-                  style={[styles.regionChip, isSelected && styles.regionChipSelected]}
-                  onPress={() => setBoardId(board.id)}
+                  style={[styles.regionChip, isSelected && styles.regionChipSelected, isLocked && styles.regionChipLocked]}
+                  onPress={() => {
+                    if (isLocked) {
+                      Alert.alert('글을 쓸 수 없어요', boardCampusNotice(allowedBoardId));
+                      return;
+                    }
+                    setBoardId(board.id);
+                  }}
                   activeOpacity={0.7}
                 >
                   <Text
@@ -311,6 +323,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F5F5',
   },
   regionChipSelected: { backgroundColor: '#C62917' },
+  regionChipLocked: { opacity: 0.4 },
   regionChipText: { fontSize: 13, fontWeight: '600', color: '#737373' },
   regionChipTextSelected: { color: '#FFFFFF' },
   titleInput: {

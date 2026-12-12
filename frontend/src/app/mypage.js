@@ -166,11 +166,11 @@ export default function MyPage() {
             <Text style={{ fontSize: 16, fontWeight: "bold", color: color.text }}>
               {isLoggedIn ? user.nickname : "게스트 모드"}
             </Text>
-            <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>
-              {isLoggedIn
-                ? `${user.email} · ${user.campus === "chilam" ? "칠암캠퍼스" : "가좌캠퍼스"}`
-                : "로그인하면 모든 기능을 이용할 수 있어요"}
-            </Text>
+            {isLoggedIn ? null : (
+              <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>
+                로그인하면 모든 기능을 이용할 수 있어요
+              </Text>
+            )}
           </View>
           <TouchableOpacity
             onPress={function () {

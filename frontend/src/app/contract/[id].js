@@ -64,7 +64,7 @@ export default function ContractScreen() {
     }
   }
 
-  // 분석하기 → 계약서 읽기(OCR·파싱) → 읽은 결과 화면
+  // 분석하기 → 계약서 읽기(OCR·파싱) + 특약 위험 분석 → 읽은 결과 화면 (위험 분석 결과는 거기서 보러 감)
   async function analyze() {
     try {
       if (contract.status === "pending" || contract.status === "failed") {

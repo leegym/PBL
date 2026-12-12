@@ -1,9 +1,9 @@
 // 계약서 분석 결과
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
@@ -86,7 +86,8 @@ export default function AnalysisResult() {
   const [error, setError] = useState("");
   const [openIds, setOpenIds] = useState({}); // 펼친 특약
 
-  async function load() {
+  const load = useCallback(async function () {
+    if (!id) return;
     try {
       const result = await api("/api/contracts/" + id + "/analysis");
       setData(result);
@@ -101,11 +102,12 @@ export default function AnalysisResult() {
     } catch (e) {
       setError(e.message || "불러오기 실패");
     }
-  }
-
-  useEffect(function () {
-    if (id) load();
   }, [id]);
+
+  // 보일 때마다 갱신
+  useFocusEffect(useCallback(function () {
+    load();
+  }, [load]));
 
   // 분석 중이면 5초마다 다시 확인
   const analyzing = data && isAnalyzing(data.status);
@@ -113,7 +115,7 @@ export default function AnalysisResult() {
     if (!analyzing) return;
     const timer = setInterval(load, 5000);
     return function () { clearInterval(timer); };
-  }, [analyzing]);
+  }, [analyzing, load]);
 
   // 분석 (다시) 요청
   async function requestAnalysis() {
