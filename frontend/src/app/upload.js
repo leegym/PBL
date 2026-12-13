@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "re
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import { BottomBar, DocPages, Header, Text } from "../components/ui";
 import { api, SERVER } from "../constants/api";
 import { color, s } from "../constants/styles";
@@ -41,22 +42,18 @@ export default function Upload() {
     };
   }, []);
 
-  // PDF 임시 업로드 (미리보기용)
-  async function pickFile() {
-    if (!requireAuth(label + " 업로드")) return;
-    if (uploading || saving) {
-      return;
-    }
-    const result = await DocumentPicker.getDocumentAsync({ type: "application/pdf", copyToCacheDirectory: true });
-    if (result.canceled) {
-      return;
-    }
-    const file = result.assets[0];
+  // 선택한 파일 1개(PDF 또는 사진 1장)를 서버에 임시 업로드
+  async function uploadAsset(item, displayName) {
+    if (!item?.uri) return;
+
+    const rawName = item.name || item.fileName || "";
+    const isPdf = item.mimeType === "application/pdf" || rawName.toLowerCase().endsWith(".pdf");
+    const type = item.mimeType || (isPdf ? "application/pdf" : "image/jpeg");
+    const fallbackName = label + (isPdf ? ".pdf" : ".jpg");
 
     const form = new FormData();
-    // 휴대폰 (원래 이름)
-    form.append("file", { uri: file.uri, name: file.name || "contract.pdf", type: file.mimeType || "application/pdf" });
-    form.append("name", file.name || "contract.pdf");
+    form.append("file", { uri: item.uri, name: rawName || fallbackName, type: type });
+    form.append("name", displayName || rawName || fallbackName);
 
     setUploading(true);
     try {
@@ -122,6 +119,62 @@ export default function Upload() {
     }
   }
 
+  // 파일 앱에서 고르기 (등기부는 PDF만, 계약서는 PDF·이미지 1개)
+  async function pickFile() {
+    if (!requireAuth(label + " 업로드")) return;
+    if (uploading || saving) return;
+
+    const result = await DocumentPicker.getDocumentAsync({
+      type: isRegistry ? "application/pdf" : ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+      multiple: false,
+      copyToCacheDirectory: true,
+    });
+    if (result.canceled || !result.assets?.length) return;
+
+    const file = result.assets[0];
+    await uploadAsset(file, file.name);
+  }
+
+  // 사진첩에서 사진 1장 고르기
+  async function pickGallery() {
+    if (!requireAuth(label + " 업로드")) return;
+    if (uploading || saving) return;
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("권한 필요", "사진을 고르려면 갤러리 접근 권한이 필요해요.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsMultipleSelection: false,
+      quality: 0.9,
+    });
+    if (result.canceled || !result.assets?.length) return;
+
+    const photo = result.assets[0];
+    await uploadAsset(photo, photo.fileName || label + " 사진.jpg");
+  }
+
+  // 카메라로 1장 촬영
+  async function takePhoto() {
+    if (!requireAuth(label + " 업로드")) return;
+    if (uploading || saving) return;
+
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("권한 필요", label + "를 촬영하려면 카메라 접근 권한이 필요해요.");
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ["images"],
+      quality: 0.9,
+    });
+    if (result.canceled || !result.assets?.length) return;
+
+    await uploadAsset(result.assets[0], label + " 촬영.jpg");
+  }
+
   // 완료 버튼 눌렀을 때만 최종 저장
   async function confirmSave() {
     if (!contract?.token || uploading || saving) {
@@ -147,12 +200,31 @@ export default function Upload() {
       <Header back title={label + " 올리기"} />
 
       <ScrollView contentContainerStyle={s.content}>
-        {/* PDF 고르기 */}
+        {/* 파일 고르기 (등기부는 PDF만, 계약서는 사진첩·카메라도 가능) */}
         <TouchableOpacity style={[s.box, { alignItems: "center", paddingVertical: 20, borderStyle: "dashed", borderColor: "#ccc" }]} onPress={pickFile}>
           <Ionicons name="document-attach-outline" size={28} color={color.main} />
-          <Text style={{ fontSize: 14, color: color.text, marginTop: 6 }}>{contract ? "다른 PDF로 바꾸기" : label + " PDF 고르기"}</Text>
-          <Text style={{ fontSize: 12, color: color.gray, marginTop: 4 }}>PDF만 · 20MB까지</Text>
+          <Text style={{ fontSize: 14, color: color.text, marginTop: 6 }}>
+            {isRegistry
+              ? (contract ? "다른 PDF로 바꾸기" : "등기부 PDF 고르기")
+              : (contract ? "다른 파일로 바꾸기" : "계약서 파일 고르기 (PDF · 이미지)")}
+          </Text>
+          <Text style={{ fontSize: 12, color: color.gray, marginTop: 4 }}>
+            {isRegistry ? "PDF만 · 20MB까지" : "PDF · JPG · PNG · WEBP (20MB까지)"}
+          </Text>
         </TouchableOpacity>
+
+        {!isRegistry ? (
+          <View style={[s.row, { marginTop: 10 }]}>
+            <TouchableOpacity style={[s.box, s.row, { flex: 1, justifyContent: "center", paddingVertical: 12, marginRight: 6 }]} onPress={pickGallery}>
+              <Ionicons name="images-outline" size={18} color={color.main} style={{ marginRight: 6 }} />
+              <Text style={{ fontSize: 13, color: color.text }}>사진첩에서 고르기</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[s.box, s.row, { flex: 1, justifyContent: "center", paddingVertical: 12, marginLeft: 6 }]} onPress={takePhoto}>
+              <Ionicons name="camera-outline" size={18} color={color.main} style={{ marginRight: 6 }} />
+              <Text style={{ fontSize: 13, color: color.text }}>카메라로 촬영</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* 올리는 중 */}
         {uploading ? (

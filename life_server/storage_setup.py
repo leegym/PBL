@@ -23,7 +23,7 @@ else:
         "name": server.BUCKET,
         "public": False,  # 비공개 (서버만 읽음)
         "file_size_limit": 20 * 1024 * 1024,
-        "allowed_mime_types": ["application/pdf"],
+        "allowed_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"],
     }).encode()
     status, body = server.storage("POST", "bucket", data, "application/json")
     if status >= 300:

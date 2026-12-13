@@ -181,7 +181,7 @@ export default function Home() {
         {error === "" && contracts.length === 0 ? (
           <TouchableOpacity style={[s.box, s.row, { padding: 14, borderStyle: "dashed", borderColor: "#ccc" }]} onPress={function () { if (!requireAuth("계약서 업로드")) return; router.push("/upload"); }}>
             <Ionicons name="cloud-upload-outline" size={22} color="#9aa6c2" style={{ marginRight: 10 }} />
-            <Text style={{ flex: 1, fontSize: 13, color: color.gray }}>계약서·등기부 PDF를 올려 보세요</Text>
+            <Text style={{ flex: 1, fontSize: 13, color: color.gray }}>계약서(PDF·사진)·등기부(PDF)를 올려 보세요</Text>
           </TouchableOpacity>
         ) : null}
 

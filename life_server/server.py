@@ -72,10 +72,42 @@ def storage(method, path, data=None, content_type=None):
         return e.code, e.read()
 
 
-# 저장소에 올리기 (이름은 uploads/ 뺀 파일 이름)
+DOC_MIMES = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+PIL_DOC_EXTS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+_doc_bucket_checked = False
+_doc_bucket_lock = threading.Lock()
+
+
+def doc_mime(path):
+    return DOC_MIMES.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
+
+
+# 기존 contracts 버킷이 PDF만 허용하게 만들어져 있어도 사진(JPG·PNG·WEBP)까지 허용하도록 한 번 갱신
+def ensure_doc_bucket_mimes():
+    global _doc_bucket_checked
+    with _doc_bucket_lock:
+        if _doc_bucket_checked:
+            return
+        body = json.dumps({
+            "public": False,
+            "file_size_limit": 20 * 1024 * 1024,
+            "allowed_mime_types": ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+        }).encode()
+        storage("PUT", "bucket/" + BUCKET, body, "application/json")
+        _doc_bucket_checked = True
+
+
+# 저장소에 올리기 (이름은 uploads/ 뺀 파일 이름, 원본 형식 그대로)
 def upload_to_storage(path):
+    ensure_doc_bucket_mimes()
     with open(path, "rb") as f:
-        status, body = storage("POST", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)), f.read(), "application/pdf")
+        status, body = storage("POST", "object/" + BUCKET + "/" + urllib.parse.quote(os.path.basename(path)), f.read(), doc_mime(path))
     if status >= 300:
         raise Exception("저장소에 올리지 못했어요 (" + str(status) + "): " + body.decode("utf-8", "replace")[:200])
 
@@ -305,7 +337,10 @@ def full_path(contract):
 
 
 def count_pages(contract):
-    with pymupdf.open(full_path(contract)) as pdf:
+    path = full_path(contract)
+    if not path.lower().endswith(".pdf"):
+        return 1
+    with pymupdf.open(path) as pdf:
         return pdf.page_count
 
 
@@ -331,39 +366,68 @@ def get_contracts():
     return send(result)
 
 
-# 올린 PDF 저장 (검사 + 공용 저장소) → (정보, 에러응답)
-def save_pdf():
-    file = request.files.get("file")
-    if file is None or file.filename == "":
-        return None, send({"error": "파일이 없어요"}, 400)
+# 올린 파일 1개(PDF 또는 JPG·PNG·WEBP 사진) 검사 (변환·보정 없이 원본 그대로 사용)
+# 반환: (파일이름, 확장자, 쪽수, 원본바이트, 에러문구)
+def read_single_doc(pdf_only=False):
+    from PIL import Image
 
-    # 원래 이름
-    file_name = unicodedata.normalize("NFC", request.form.get("name") or file.filename)
+    files = [f for f in request.files.getlist("file") if f is not None and (f.filename or "") != ""]
+    if not files:
+        return None, None, 0, None, "파일이 없어요"
+    if len(files) > 1:
+        return None, None, 0, None, "파일은 1장(1개)만 올릴 수 있어요"
 
-    # PDF만
-    if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
-        return None, send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
+    f = files[0]
+    file_name = unicodedata.normalize("NFC", (request.form.get("name") or "").strip() or f.filename)
+    raw = f.read()
+    if not raw:
+        return None, None, 0, None, "빈 파일이에요"
 
-    # 고유 이름
-    file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
-    path = os.path.join(BASE_DIR, file_path)
-    file.save(path)
+    # PDF인 경우
+    if raw[:5] == b"%PDF-":
+        try:
+            with pymupdf.open(stream=raw, filetype="pdf") as pdf:
+                if pdf.needs_pass:
+                    return None, None, 0, None, "비밀번호가 걸린 PDF는 올릴 수 없어요"
+                if pdf.page_count == 0:
+                    return None, None, 0, None, "빈 PDF예요"
+                return file_name, ".pdf", pdf.page_count, raw, None
+        except Exception:
+            return None, None, 0, None, "PDF 파일을 읽을 수 없어요"
 
-    # PDF 검사
-    problem = None
-    page_count = 0
+    if pdf_only:
+        lower = (f.filename or "").lower()
+        if lower.endswith(".pdf") or f.mimetype == "application/pdf":
+            return None, None, 0, None, "PDF 파일을 읽을 수 없어요"
+        return None, None, 0, None, "등기부는 PDF 파일만 올릴 수 있어요"
+
+    # 사진(JPG·PNG·WEBP)인 경우 — 변환 없이 형식만 확인
     try:
-        with pymupdf.open(path, filetype="pdf") as pdf:
-            page_count = pdf.page_count
-            if pdf.needs_pass:
-                problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
-            elif page_count == 0:
-                problem = "빈 PDF예요"
+        with Image.open(io.BytesIO(raw)) as img:
+            fmt = img.format
+            img.verify()
     except Exception:
-        problem = "PDF 파일을 읽을 수 없어요"
+        lower = (f.filename or "").lower()
+        if lower.endswith(".pdf") or f.mimetype == "application/pdf":
+            return None, None, 0, None, "PDF 파일을 읽을 수 없어요"
+        return None, None, 0, None, "PDF나 사진(JPG, PNG, WEBP) 파일만 올릴 수 있어요"
+
+    ext = PIL_DOC_EXTS.get(fmt)
+    if not ext:
+        return None, None, 0, None, "PDF나 사진(JPG, PNG, WEBP) 파일만 올릴 수 있어요"
+    return file_name, ext, 1, raw, None
+
+
+# 올린 문서 저장 (원본 그대로 저장 + 공용 저장소) → (정보, 에러응답)
+def save_pdf():
+    file_name, ext, page_count, raw, problem = read_single_doc()
     if problem:
-        remove_file(path)
         return None, send({"error": problem}, 400)
+
+    file_path = "uploads/" + uuid.uuid4().hex + ext
+    path = os.path.join(BASE_DIR, file_path)
+    with open(path, "wb") as out:
+        out.write(raw)
 
     # 공용 저장소에 올림 (이 PC 파일은 캐시로 남김)
     if USE_STORAGE:
@@ -376,41 +440,56 @@ def save_pdf():
     return {"file_name": file_name, "file_path": file_path, "page_count": page_count}, None
 
 
-# 올린 PDF 지우기 (저장소 + 이 PC)
+# 올린 문서 지우기 (저장소 + 이 PC)
 def remove_pdf(row):
     if USE_STORAGE:
         delete_from_storage(local_path(row))
     remove_file(local_path(row))
 
 
-# 페이지 그림을 폰이 저장해 두는 시간 (같은 번호의 PDF는 내용이 안 바뀜)
+# 페이지 그림을 폰이 저장해 두는 시간 (같은 번호의 문서는 내용이 안 바뀜)
 PAGE_CACHE_SECONDS = 60 * 60 * 24  # 하루
 
 
-# PDF 한 쪽 그림 응답 (파일로 저장하지 않고 메모리에서 그려서 보냄)
-def page_image(row, page):
-    with pymupdf.open(full_path(row)) as pdf:
-        if page < 1 or page > pdf.page_count:
+# 문서 한 쪽 그림 응답 (PDF는 페이지 렌더링, 사진은 원본 그대로 반환)
+def send_doc_page(path, page, cache=False):
+    if path.lower().endswith(".pdf"):
+        with pymupdf.open(path) as pdf:
+            if page < 1 or page > pdf.page_count:
+                return send({"error": "없는 페이지예요"}, 404)
+            png_bytes = pdf[page - 1].get_pixmap(dpi=144).tobytes("png")
+        res = send_file(io.BytesIO(png_bytes), mimetype="image/png")
+    else:
+        if page != 1:
             return send({"error": "없는 페이지예요"}, 404)
-        png_bytes = pdf[page - 1].get_pixmap(dpi=144).tobytes("png")
-    res = send_file(io.BytesIO(png_bytes), mimetype="image/png")
-    res.headers["Cache-Control"] = "private, max-age=" + str(PAGE_CACHE_SECONDS)
+        res = send_file(path, mimetype=doc_mime(path))
+    if cache:
+        res.headers["Cache-Control"] = "private, max-age=" + str(PAGE_CACHE_SECONDS)
     return res
+
+
+def page_image(row, page):
+    return send_doc_page(full_path(row), page, cache=True)
 
 
 # [계약서 임시 업로드] 완료 버튼을 눌러야 DB·저장소에 저장
 # 임시 파일은 uploads/tmp 에만 두고, 1시간 지나면 자동 정리
 
-def preview_paths(token):
-    return (
-        os.path.join(TMP_DIR, token + ".pdf"),
-        os.path.join(TMP_DIR, token + ".json"),
-    )
+def preview_meta_path(token):
+    return os.path.join(TMP_DIR, token + ".json")
 
 
 def remove_preview_files(token):
-    pdf_path, meta_path = preview_paths(token)
-    remove_file(pdf_path)
+    meta_path = preview_meta_path(token)
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                ext = json.load(f).get("ext", ".pdf")
+            remove_file(os.path.join(TMP_DIR, token + ext))
+        except Exception:
+            pass
+    for ext in DOC_MIMES:
+        remove_file(os.path.join(TMP_DIR, token + ext))
     remove_file(meta_path)
 
 
@@ -429,75 +508,53 @@ def cleanup_stale_previews(max_age_seconds=3600):
 def find_preview(kind, token):
     if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
         return None, None
-    pdf_path, meta_path = preview_paths(token)
-    if not os.path.exists(pdf_path) or not os.path.exists(meta_path):
+    meta_path = preview_meta_path(token)
+    if not os.path.exists(meta_path):
         return None, None
     try:
         with open(meta_path, "r", encoding="utf-8") as f:
             meta = json.load(f)
     except Exception:
         return None, None
+    doc_path = os.path.join(TMP_DIR, token + meta.get("ext", ".pdf"))
+    if not os.path.exists(doc_path):
+        return None, None
     if str(meta.get("user_id")) != str(get_user_id()):
         return None, None
     if meta.get("kind", "contracts") != kind:
         return None, None
-    return pdf_path, meta
+    return doc_path, meta
 
 
 PREVIEW_KIND_PATH = "/api/<any(contracts, registries):kind>/preview"
 
 
-# 계약서·등기부 임시 업로드 (미리보기용, DB 저장 전)
+# 계약서·등기부 임시 업로드 (계약서: PDF·사진 1개, 등기부: PDF 1개)
 @app.route(PREVIEW_KIND_PATH, methods=["POST"])
 def preview_contract(kind):
     cleanup_stale_previews()
 
-    file = request.files.get("file")
-    if file is None or file.filename == "":
-        return send({"error": "파일이 없어요"}, 400)
-
-    file_name = unicodedata.normalize("NFC", request.form.get("name") or file.filename)
-    if not file_name.lower().endswith(".pdf") and file.mimetype != "application/pdf":
-        return send({"error": "PDF 파일만 올릴 수 있어요"}, 400)
-
-    token = uuid.uuid4().hex
-    pdf_path, meta_path = preview_paths(token)
-    file.save(pdf_path)
-
-    # PDF 검사
-    problem = None
-    page_count = 0
-    try:
-        with pymupdf.open(pdf_path, filetype="pdf") as pdf:
-            page_count = pdf.page_count
-            if pdf.needs_pass:
-                problem = "비밀번호가 걸린 PDF는 올릴 수 없어요"
-            elif page_count == 0:
-                problem = "빈 PDF예요"
-    except Exception:
-        problem = "PDF 파일을 읽을 수 없어요"
+    file_name, ext, page_count, raw, problem = read_single_doc(pdf_only=(kind == "registries"))
     if problem:
-        remove_file(pdf_path)
         return send({"error": problem}, 400)
 
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump({"user_id": str(get_user_id()), "kind": kind, "file_name": file_name, "page_count": page_count}, f, ensure_ascii=False)
+    token = uuid.uuid4().hex
+    doc_path = os.path.join(TMP_DIR, token + ext)
+    with open(doc_path, "wb") as out:
+        out.write(raw)
+    with open(preview_meta_path(token), "w", encoding="utf-8") as f:
+        json.dump({"user_id": str(get_user_id()), "kind": kind, "ext": ext, "file_name": file_name, "page_count": page_count}, f, ensure_ascii=False)
     return send({"token": token, "file_name": file_name, "page_count": page_count}, 201)
 
 
-# 임시 파일 페이지 그림 (메모리 렌더링)
+# 임시 파일 페이지 그림
 @app.route(PREVIEW_KIND_PATH + "/<token>/pages/<int:page>", methods=["GET"])
 def get_preview_contract_page(kind, token, page):
-    pdf_path, _ = find_preview(kind, token)
-    if pdf_path is None:
+    doc_path, _ = find_preview(kind, token)
+    if doc_path is None:
         label = "등기부" if kind == "registries" else "계약서"
         return send({"error": "임시 " + label + "를 찾을 수 없어요"}, 404)
-
-    with pymupdf.open(pdf_path) as pdf:
-        if page < 1 or page > pdf.page_count:
-            return send({"error": "없는 페이지예요"}, 404)
-        png_bytes = pdf[page - 1].get_pixmap(dpi=144).tobytes("png")
-    return send_file(io.BytesIO(png_bytes), mimetype="image/png")
+    return send_doc_page(doc_path, page)
 
 
 OCR_LOCK = threading.Lock()
@@ -672,16 +729,16 @@ def run_registry_ocr(registry_id, pdf_full_path, file_name):
 # 임시 파일 확정 저장 (완료 버튼) → 저장 직후 사용자에게 안 보이게 백그라운드 사전 OCR 시작
 @app.route(PREVIEW_KIND_PATH + "/<token>/confirm", methods=["POST"])
 def confirm_preview_contract(kind, token):
-    pdf_path, meta = find_preview(kind, token)
-    if pdf_path is None:
+    doc_path, meta = find_preview(kind, token)
+    if doc_path is None:
         label = "등기부" if kind == "registries" else "계약서"
         return send({"error": "만료되었거나 없는 임시 " + label + "예요"}, 404)
 
-    file_path = "uploads/" + uuid.uuid4().hex + ".pdf"
+    ext = meta.get("ext", ".pdf")
+    file_path = "uploads/" + uuid.uuid4().hex + ext
     dest_path = os.path.join(BASE_DIR, file_path)
-    os.replace(pdf_path, dest_path)
-    _, meta_path = preview_paths(token)
-    remove_file(meta_path)
+    os.replace(doc_path, dest_path)
+    remove_file(preview_meta_path(token))
 
     saved = {"file_name": meta["file_name"], "file_path": file_path, "page_count": meta["page_count"]}
 
@@ -1113,7 +1170,8 @@ def get_contract_file(contract_id):
     contract = find_contract(contract_id)
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
-    return send_file(full_path(contract), mimetype="application/pdf", download_name=contract["file_name"])
+    path = full_path(contract)
+    return send_file(path, mimetype=doc_mime(path), download_name=contract["file_name"])
 
 
 # [등기부]
@@ -1372,7 +1430,8 @@ def get_registry_file(registry_id):
     registry = find_registry(registry_id)
     if registry is None:
         return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
-    return send_file(full_path(registry), mimetype="application/pdf", download_name=registry["file_name"])
+    path = full_path(registry)
+    return send_file(path, mimetype=doc_mime(path), download_name=registry["file_name"])
 
 
 # [게시글·리뷰 사진]
