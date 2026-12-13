@@ -162,7 +162,7 @@ def compare(db_conn, contract_id, registry_id):
             "metrics": metrics,
         })
 
-    # 콘솔 출력 형태 그대로의 리포트 텍스트 (해시값만 비식별 정리)
+    # 콘솔 출력 형태 그대로의 리포트 텍스트
     cleaned_lines = [clean_hash_text(line)[0] for line in notes]
     target_header = (
         f"[비교 대상] 계약서 #{contract_meta['id']}({contract_meta['file_name']}) "

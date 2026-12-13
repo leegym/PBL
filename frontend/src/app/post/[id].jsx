@@ -23,6 +23,7 @@ import {
   scrap_toggle,
   add_comment,
   toggleCommentLike,
+  deleteComment,
   deletePost,
   listingDetail,
 } from '../../api/boardApi';
@@ -49,14 +50,11 @@ export default function PostDetailScreen() {
 
   const targetPostId = post && post.id ? post.id : Array.isArray(id) ? id[0] : id;
 
-  // 일반 게시글은 user.scrap_post_ids 기준, 매물은 post.isScrapped 기준
-  const isScrapped = isListing
-    ? Boolean(post && post.isScrapped)
-    : Boolean(
-        user &&
-          Array.isArray(user.scrap_post_ids) &&
-          user.scrap_post_ids.map(Number).includes(Number(targetPostId))
-      );
+  // 일반 게시글은 user.scrap_post_ids, 매물은 user.scrap_listing_ids 기준 (둘 다 DB에 저장)
+  const scrapIds = user ? (isListing ? user.scrap_listing_ids : user.scrap_post_ids) : null;
+  const isScrapped = Boolean(
+    Array.isArray(scrapIds) && scrapIds.map(Number).includes(Number(targetPostId))
+  );
 
   const isLiked =
     !isListing &&
@@ -114,6 +112,9 @@ export default function PostDetailScreen() {
       const res = await scrap_toggle(targetPostId, user.id, isListing);
 
       if (isListing) {
+        setUser((prev) =>
+          prev ? { ...prev, scrap_listing_ids: res.scrap_listing_ids || [] } : prev
+        );
         setPost((prev) => (prev ? { ...prev, isScrapped: res.scrapped } : prev));
       } else {
         setUser((prev) =>
@@ -182,6 +183,28 @@ export default function PostDetailScreen() {
     } catch (err) {
       Alert.alert('오류', err.message || '댓글 좋아요에 실패했습니다.');
     }
+  };
+
+  // 내 댓글 삭제
+  const commentDeleteHandle = (targetComment) => {
+    if (!requireAuth('댓글 삭제')) return;
+
+    Alert.alert('댓글 삭제', '댓글을 삭제하시겠습니까?', [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '삭제',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteComment(targetComment.id, user.id);
+            if (replyTarget && replyTarget.id === targetComment.id) setReplyTarget(null);
+            await load_post();
+          } catch (err) {
+            Alert.alert('오류', err.message || '댓글 삭제에 실패했습니다.');
+          }
+        },
+      },
+    ]);
   };
 
   // 게시글 삭제
@@ -526,6 +549,8 @@ export default function PostDetailScreen() {
                   comment={c}
                   onReplyPress={replyhandle}
                   onLikePress={commentLikeHandle}
+                  onDeletePress={commentDeleteHandle}
+                  isMine={Boolean(user && c.user_id && Number(c.user_id) === Number(user.id))}
                   isReplyTarget={Boolean(replyTarget && replyTarget.id === c.id)}
                 />
               ))

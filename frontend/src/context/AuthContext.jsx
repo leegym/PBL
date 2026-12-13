@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCommonUserId } from '../constants/api';
+import { setApiAuthUser, fetchMe } from '../api/boardApi';
 
 const AuthContext = createContext(null);
 
@@ -26,6 +27,16 @@ export function AuthProvider({ children }) {
           setUser(actualUser);
           setIsGuest(false);
           setCommonUserId(actualUser?.id);
+          // 스크랩·좋아요 목록을 DB 기준으로 맞춤 (서버가 꺼져 있어도 저장된 정보로 계속 사용)
+          if (actualUser?.id) {
+            fetchMe(actualUser.id)
+              .then((fresh) => setUser((prev) => (prev && prev.id === fresh.id ? { ...prev, ...fresh } : prev)))
+              .catch((e) => {
+                // 다른 기기에서 탈퇴한 계정이면 로그아웃
+                if (e.status === 404) logout();
+                else console.log('회원 정보 새로고침 실패:', e.message);
+              });
+          }
         } else if (savedGuest === 'true') {
           setUser(null);
           setIsGuest(true);
@@ -40,6 +51,16 @@ export function AuthProvider({ children }) {
 
     restoreSession();
   }, []);
+
+  // 회원 정보가 바뀔 때마다(스크랩·좋아요 등) API 모듈에 알리고 기기에도 저장
+  useEffect(() => {
+    setApiAuthUser(user);
+    if (user && user.id) {
+      AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user)).catch((e) =>
+        console.log('세션 저장 실패:', e)
+      );
+    }
+  }, [user]);
 
   const loginSuccess = async (userData) => {
     const actualUser = userData?.user || userData;

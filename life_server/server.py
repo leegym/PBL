@@ -185,9 +185,12 @@ def delete_todo(todo_id):
     return send({"deleted": True})
 
 
-# 완료 토글
+# 완료 토글 (내 루틴만)
 @app.route("/api/todos/<todo_id>/check", methods=["POST"])
 def check_todo(todo_id):
+    cur.execute("SELECT id FROM todos WHERE id = %s AND user_id = %s", (todo_id, get_user_id()))
+    if cur.fetchone() is None:
+        return send({"error": "삭제되었거나 없는 루틴이에요"}, 404)
     cur.execute("DELETE FROM todo_logs WHERE todo_id = %s AND done_date = CURRENT_DATE", (todo_id,))
     if cur.rowcount == 0:
         cur.execute("INSERT INTO todo_logs (todo_id, done_date) VALUES (%s, CURRENT_DATE)", (todo_id,))
@@ -1324,6 +1327,78 @@ def get_registry_file(registry_id):
     if registry is None:
         return send({"error": "삭제되었거나 없는 등기부예요"}, 404)
     return send_file(full_path(registry), mimetype="application/pdf", download_name=registry["file_name"])
+
+
+# [게시글·리뷰 사진]
+# 폰에서 고른 사진을 서버에 올려 누구나 볼 수 있는 주소를 돌려줌
+#   - Supabase Storage가 있으면 공개 버킷(images)에 올리고 https 주소 반환
+#   - 없으면 life_server/uploads/images에 저장하고 /uploads/images/... 반환 (board_server가 정적 파일로 제공)
+IMAGE_BUCKET = os.getenv("SUPABASE_IMAGE_BUCKET") or "images"
+IMAGE_DIR = os.path.join(UPLOAD_DIR, "images")
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+IMAGE_TYPES = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"), "GIF": ("gif", "image/gif"), "WEBP": ("webp", "image/webp")}
+_image_bucket_ready = False
+_image_bucket_lock = threading.Lock()
+
+
+# 공개 사진 버킷 준비 (없으면 만듦, 처음 한 번만)
+def ensure_image_bucket():
+    global _image_bucket_ready
+    with _image_bucket_lock:
+        if _image_bucket_ready:
+            return
+        status, _ = storage("GET", "bucket/" + IMAGE_BUCKET)
+        if status != 200:
+            data = json.dumps({
+                "id": IMAGE_BUCKET,
+                "name": IMAGE_BUCKET,
+                "public": True,  # 게시글·리뷰 사진은 누구나 볼 수 있어야 함
+                "file_size_limit": IMAGE_MAX_BYTES,
+                "allowed_mime_types": [mime for _, mime in IMAGE_TYPES.values()],
+            }).encode()
+            status, body = storage("POST", "bucket", data, "application/json")
+            if status >= 300 and b"already exists" not in body:
+                raise Exception("사진 저장소를 만들지 못했어요 (" + str(status) + "): " + body.decode("utf-8", "replace")[:200])
+        _image_bucket_ready = True
+
+
+@app.route("/api/images", methods=["POST"])
+def upload_image():
+    from PIL import Image
+
+    file = request.files.get("file")
+    if file is None or file.filename == "":
+        return send({"error": "사진 파일이 없어요"}, 400)
+    data = file.read()
+    if len(data) == 0:
+        return send({"error": "빈 파일이에요"}, 400)
+    if len(data) > IMAGE_MAX_BYTES:
+        return send({"error": "사진이 너무 커요 (10MB까지 올릴 수 있어요)"}, 413)
+
+    # 진짜 그림인지 내용으로 확인 (확장자만 믿지 않음)
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            kind = img.format
+            img.verify()
+    except Exception:
+        return send({"error": "그림 파일만 올릴 수 있어요"}, 400)
+    if kind not in IMAGE_TYPES:
+        return send({"error": "JPG, PNG, GIF, WEBP 사진만 올릴 수 있어요"}, 400)
+    ext, mime = IMAGE_TYPES[kind]
+    name = uuid.uuid4().hex + "." + ext
+
+    if USE_STORAGE:
+        ensure_image_bucket()
+        status, body = storage("POST", "object/" + IMAGE_BUCKET + "/" + name, data, mime)
+        if status >= 300:
+            return send({"error": "사진을 올리지 못했어요 (" + str(status) + "): " + body.decode("utf-8", "replace")[:200]}, 502)
+        url = SUPABASE_URL + "/storage/v1/object/public/" + IMAGE_BUCKET + "/" + name
+    else:
+        os.makedirs(IMAGE_DIR, exist_ok=True)
+        with open(os.path.join(IMAGE_DIR, name), "wb") as f:
+            f.write(data)
+        url = "/uploads/images/" + name
+    return send({"url": url}, 201)
 
 
 # 용량 초과

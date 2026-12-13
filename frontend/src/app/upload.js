@@ -1,7 +1,7 @@
 // 계약서 업로드
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, ScrollView, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
@@ -54,22 +54,14 @@ export default function Upload() {
     const file = result.assets[0];
 
     const form = new FormData();
-    if (Platform.OS === "web") {
-      form.append("file", file.file, file.name); // 웹 브라우저
-    } else {
-      // 휴대폰
-      form.append("file", { uri: file.uri, name: file.name || "contract.pdf", type: file.mimeType || "application/pdf" });
-    }
-    // 원래 이름
+    // 휴대폰 (원래 이름)
+    form.append("file", { uri: file.uri, name: file.name || "contract.pdf", type: file.mimeType || "application/pdf" });
     form.append("name", file.name || "contract.pdf");
 
     setUploading(true);
     try {
-      let saved;
-      if (Platform.OS === "web") {
-        saved = await api(base + "/preview", "POST", form);
-      } else {
-        saved = await new Promise((resolve, reject) => {
+      // Expo의 fetch는 { uri } 파일을 못 보내서 React Native 기본 XMLHttpRequest로 업로드
+      const saved = await new Promise((resolve, reject) => {
           const xhr = new XMLHttpRequest();
           xhrRef.current = xhr;
           xhr.open("POST", SERVER + base + "/preview");
@@ -105,7 +97,6 @@ export default function Upload() {
           };
           xhr.send(form);
         });
-      }
       if (unmountedRef.current) {
         if (saved?.token) {
           api(base + "/preview/" + saved.token, "DELETE").catch(() => {});
@@ -123,12 +114,7 @@ export default function Upload() {
       if (unmountedRef.current) {
         return;
       }
-      // 웹 알림
-      if (Platform.OS === "web") {
-        window.alert("올리기 실패\n" + e.message);
-      } else {
-        Alert.alert("올리기 실패", e.message);
-      }
+      Alert.alert("올리기 실패", e.message);
     } finally {
       if (!unmountedRef.current) {
         setUploading(false);
@@ -148,11 +134,7 @@ export default function Upload() {
       draftTokenRef.current = null;
       router.back();
     } catch (e) {
-      if (Platform.OS === "web") {
-        window.alert("저장 실패\n" + e.message);
-      } else {
-        Alert.alert("저장 실패", e.message);
-      }
+      Alert.alert("저장 실패", e.message);
     } finally {
       if (!unmountedRef.current) {
         setSaving(false);

@@ -1,11 +1,6 @@
-import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 
 function serverAddress() {
-  if (Platform.OS === 'web') {
-    return 'http://localhost:3000';
-  }
-
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];

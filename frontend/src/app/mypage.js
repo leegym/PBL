@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Modal, ScrollView, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import CompareCard from "../components/CompareCard";
@@ -10,6 +10,7 @@ import { isAnalyzed, isAnalyzing, statusName } from "../constants/analysis";
 import { day, text, won } from "../constants/format";
 import { color, s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
+import { withdrawUser } from "../api/boardApi";
 
 const CAMPUS = { gajwa: "가좌캠퍼스", chilam: "칠암캠퍼스" };
 const ROOM_TYPE = { one_room: "원룸", two_room: "투룸", officetel: "오피스텔", etc: "기타" };
@@ -107,6 +108,38 @@ export default function MyPage() {
   const [comparisons, setComparisons] = useState([]); // 계약서·등기부 비교 현황
   const [home, setHome] = useState(null); // 내 집 정보 (계약서 분석하면 자동으로 채워짐)
   const analyzingRef = useRef(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false); // 회원탈퇴 창
+  const [withdrawPw, setWithdrawPw] = useState("");
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawError, setWithdrawError] = useState("");
+
+  function closeWithdraw() {
+    if (withdrawing) return;
+    setWithdrawOpen(false);
+    setWithdrawPw("");
+    setWithdrawError("");
+  }
+
+  async function submitWithdraw() {
+    if (withdrawing) return;
+    if (!withdrawPw) {
+      setWithdrawError("비밀번호를 입력해 주세요.");
+      return;
+    }
+    setWithdrawing(true);
+    setWithdrawError("");
+    try {
+      await withdrawUser({ user_id: user.id, password: withdrawPw });
+      setWithdrawing(false);
+      setWithdrawOpen(false);
+      setWithdrawPw("");
+      await logout();
+      Alert.alert("탈퇴 완료", "회원탈퇴가 완료되었어요");
+    } catch (e) {
+      setWithdrawing(false);
+      setWithdrawError(e.message || "회원탈퇴에 실패했어요.");
+    }
+  }
 
   async function loadAnalyses() {
     if (!isLoggedIn) {
@@ -277,7 +310,44 @@ export default function MyPage() {
             </View>
           );
         })}
+
+        {/* 회원탈퇴 */}
+        {isLoggedIn ? (
+          <TouchableOpacity onPress={function () { setWithdrawOpen(true); }} style={{ alignSelf: "center", marginTop: 28, marginBottom: 8, padding: 8 }}>
+            <Text style={{ fontSize: 12, color: color.gray, textDecorationLine: "underline" }}>회원탈퇴</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
+
+      <Modal visible={withdrawOpen} transparent animationType="fade" onRequestClose={closeWithdraw}>
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 }}>
+          <View style={{ backgroundColor: "#fff", borderRadius: 16, padding: 20 }}>
+            <Text style={{ fontSize: 17, fontWeight: "bold", color: color.text, marginBottom: 10 }}>회원탈퇴</Text>
+            <Text style={{ fontSize: 13, color: color.gray, lineHeight: 20, marginBottom: 14 }}>
+              {"탈퇴하면 계정 정보와 계약서·등기부, 내 집 정보, 루틴, 일정이 모두 삭제되고 되돌릴 수 없어요.\n작성한 게시글·댓글·리뷰는 남고 작성자는 '탈퇴한 회원'으로 표시돼요."}
+            </Text>
+            <TextInput
+              value={withdrawPw}
+              onChangeText={setWithdrawPw}
+              placeholder="비밀번호 확인"
+              placeholderTextColor="#A6A6A6"
+              secureTextEntry
+              autoCapitalize="none"
+              editable={!withdrawing}
+              style={{ borderWidth: 1, borderColor: "#E0E0E0", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: color.text }}
+            />
+            {withdrawError ? <Text style={{ fontSize: 12, color: color.red, marginTop: 8 }}>{withdrawError}</Text> : null}
+            <View style={[s.row, { marginTop: 18, justifyContent: "flex-end" }]}>
+              <TouchableOpacity onPress={closeWithdraw} style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
+                <Text style={{ fontSize: 14, color: color.gray }}>취소</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={submitWithdraw} style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: color.red, borderRadius: 10, marginLeft: 8, minWidth: 72, alignItems: "center" }}>
+                {withdrawing ? <ActivityIndicator size="small" color="#fff" /> : <Text style={{ fontSize: 14, fontWeight: "bold", color: "#fff" }}>탈퇴하기</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <BottomBar />
     </SafeAreaView>

@@ -1,7 +1,7 @@
 // 등기부 분석: 위는 부동산 계약서, 아래는 등기부등본
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Image, Platform, ScrollView, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Image, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
@@ -54,11 +54,7 @@ export default function Registry() {
   }
 
   function showError(title, message) {
-    if (Platform.OS === "web") {
-      window.alert(title + "\n" + message);
-    } else {
-      Alert.alert(title, message);
-    }
+    Alert.alert(title, message);
   }
 
   // 같은 걸 다시 누르면 해제, 다른 걸 누르면 교체 (줄마다 1개만)

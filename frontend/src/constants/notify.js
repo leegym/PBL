@@ -15,18 +15,16 @@ export const typeNames = {
 };
 
 // 켜져도 표시
-if (Platform.OS !== "web") {
-  Notifications.setNotificationHandler({
-    handleNotification: async function () {
-      return {
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-      };
-    },
-  });
-}
+Notifications.setNotificationHandler({
+  handleNotification: async function () {
+    return {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    };
+  },
+});
 
 // 알림 허용
 async function allowed() {
@@ -67,9 +65,6 @@ function toTime(text) {
 
 // 알림 동기화
 export async function syncAlarms() {
-  if (Platform.OS === "web") {
-    return; // 웹 제외
-  }
   try {
     if (!(await allowed())) {
       return;

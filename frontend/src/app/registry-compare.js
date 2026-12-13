@@ -1,7 +1,7 @@
 // 등기부·계약서 교차 비교 결과 화면
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, Platform, ScrollView, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import Notice from "../components/Notice";
@@ -24,11 +24,7 @@ function comma(n) {
 
 // 알림창
 function showAlert(title, message) {
-  if (Platform.OS === "web") {
-    window.alert(title + "\n" + message);
-  } else {
-    Alert.alert(title, message);
-  }
+  Alert.alert(title, message);
 }
 
 // 상단 비교 대상 카드 (계약서 ↔ 등기부등본)
@@ -348,12 +344,6 @@ export default function RegistryCompareScreen() {
       return;
     }
     const msg = "올린 계약서와 등기부 원본 파일은 유지되고 비교 내역만 삭제돼요.";
-    if (Platform.OS === "web") {
-      if (window.confirm("비교 내역을 삭제할까요?\n" + msg)) {
-        doRemove();
-      }
-      return;
-    }
     Alert.alert("비교 내역을 삭제할까요?", msg, [
       { text: "취소" },
       { text: "삭제", style: "destructive", onPress: doRemove },

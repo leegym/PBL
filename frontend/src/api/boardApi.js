@@ -1,11 +1,6 @@
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 
 function getBoardServerOrigin() {
-  if (Platform.OS === 'web') {
-    return 'http://localhost:8080';
-  }
-
   const debuggerHost = Constants.expoConfig?.hostUri;
   if (__DEV__ && debuggerHost) {
     const pcIp = debuggerHost.split(':')[0];
@@ -67,9 +62,8 @@ export const MENU = [
 ];
 
 // 현재 로그인한 회원 상태 동기화 (AuthContext와 자동 연동)
+// 매물 스크랩은 DB users.scrap_listing_ids에 저장 (게시글 스크랩 scrap_post_ids와 별도)
 let currentAuthUser = null;
-// 매물 스크랩은 DB users.scrap_post_ids(게시글 전용)와 충돌하지 않도록 회원별 분리 관리
-const scrappedListingsByUser = {};
 
 // 매물 전체 목록 메모리 캐시 (ngrok 중복 요청 및 렉 방지)
 let listingsCache = {
@@ -99,9 +93,15 @@ const isPostLikedByUser = (postId) => {
 };
 
 const isListingScrappedByUser = (listingId) => {
-    const uid = getActiveUserId();
-    if (!uid || !scrappedListingsByUser[uid]) return false;
-    return scrappedListingsByUser[uid].has(String(listingId));
+    if (!currentAuthUser || !Array.isArray(currentAuthUser.scrap_listing_ids)) return false;
+    return currentAuthUser.scrap_listing_ids.map(Number).includes(Number(listingId));
+};
+
+// 글쓴이 표시: 탈퇴해서 user_id가 비면 익명 글이어도 '탈퇴한 회원'
+const authorOf = (row) => {
+    if (!row.user_id) return '탈퇴한 회원';
+    if (row.is_anonymous) return '익명';
+    return row.nickname ? String(row.nickname).trim() : '탈퇴한 회원';
 };
 
 // 시간 변환 함수
@@ -113,6 +113,9 @@ const formatTime = (dateString) => {
     if (diff < 1440) return `${Math.floor(diff / 60)}시간 전`;
     return new Date(dateString).toLocaleDateString();
 };
+
+// 폰 안에서만 열리는 주소 (다른 사람은 볼 수 없음 → 표시하지 않음)
+const LOCAL_URI = /^(file|content|ph|assets-library|blob):/i;
 
 const parseimageURL = (image_path) => {
     if (!image_path) return [];
@@ -137,12 +140,68 @@ const parseimageURL = (image_path) => {
     return list
         .map((url) => String(url).trim().replace(/^['"]+|['"]+$/g, ''))
         .filter(Boolean)
+        .filter((url) => !LOCAL_URI.test(url))
         .map((url) => {
             if (url.includes('pstatic.net')) {
                 return `${BASE_URL}/image-proxy?url=${encodeURIComponent(url)}`;
             }
+            if (url.startsWith('/')) {
+                return `${SERVER_ORIGIN}${url}`; // 서버에 저장된 사진 (/uploads/images/...)
+            }
             return url;
         });
+};
+
+// 폰에서 파일 업로드: Expo의 fetch는 FormData의 { uri, name, type } 파일을 못 보내서
+// ("Unsupported FormDataPart implementation") React Native 기본 XMLHttpRequest로 보냄 (upload.js와 같은 방식)
+const xhrUpload = (path, form, timeout = 60000) =>
+    new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${BASE_URL}${path}`);
+        xhr.setRequestHeader('Accept', 'application/json');
+        xhr.setRequestHeader('ngrok-skip-browser-warning', 'true');
+        xhr.timeout = timeout;
+        xhr.onload = () => {
+            const text = (xhr.responseText || '').trim();
+            if (text.startsWith('<')) {
+                reject(new Error(`서버가 JSON 대신 HTML을 반환했습니다 (status: ${xhr.status}, path: ${path})`));
+                return;
+            }
+            try {
+                resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: text ? JSON.parse(text) : null });
+            } catch (err) {
+                reject(new Error(`응답 파싱 실패 (${xhr.status}): ${text.slice(0, 80)}`));
+            }
+        };
+        xhr.onerror = () => reject(new Error(`서버에 요청을 못 보냈어요: ${SERVER_ORIGIN}`));
+        xhr.ontimeout = () => reject(new Error('사진 업로드가 너무 오래 걸려요. 다시 시도해 주세요.'));
+        xhr.send(form);
+    });
+
+// 사진 한 장 업로드 → 누구나 볼 수 있는 주소
+const uploadImage = async (img) => {
+    const uri = typeof img === 'string' ? img : img && img.uri;
+    if (!uri) return null;
+    // 이미 서버에 있는 사진이면 그대로
+    if (/^https?:\/\//i.test(uri) || uri.startsWith('/uploads/')) return uri;
+
+    const type = (img && img.mimeType) || 'image/jpeg';
+    const name = (img && img.fileName) || `photo.${type.split('/')[1] || 'jpg'}`;
+    const form = new FormData();
+    form.append('file', { uri, name, type });
+
+    const { ok, data } = await xhrUpload('/images', form);
+    if (!ok || !data || !data.url) {
+        throw new Error((data && data.error) || '사진 업로드에 실패했습니다.');
+    }
+    return data.url;
+};
+
+// 고른 사진들(최대 5장) 업로드 → 저장할 JSON 문자열 (없으면 null)
+const uploadImages = async (images) => {
+    if (!Array.isArray(images) || images.length === 0) return null;
+    const urls = (await Promise.all(images.slice(0, 5).map(uploadImage))).filter(Boolean);
+    return urls.length > 0 ? JSON.stringify(urls) : null;
 };
 
 // 1. 게시글 / 매물 / 스크랩 / 내가 쓴 글 목록 조회
@@ -176,11 +235,7 @@ export const fetchPosts = async (
                       ...row,
                       images: parseimageURL(row.image_path),
                       boardName: row.campus === 'chilam' ? '칠암동' : '가좌동',
-                      author: row.is_anonymous
-                          ? '익명'
-                          : row.nickname
-                          ? String(row.nickname).trim()
-                          : '탈퇴한 회원',
+                      author: authorOf(row),
                       createdAt: formatTime(row.created_at),
                       commentCount: Number(row.comment_count) || 0,
                       isScrapped: isPostScrappedByUser(row.id),
@@ -220,17 +275,17 @@ const comment_tree = (reply_comments, postAuthorId) => {
         let authorLabel = '탈퇴한 회원';
         if (c.is_deleted) {
             authorLabel = '(삭제)';
+        } else if (!c.user_id) {
+            authorLabel = '탈퇴한 회원'; // 탈퇴하면 user_id가 비워짐 (익명 댓글도 동일)
         } else if (c.is_anonymous) {
-            if (postAuthorId && c.user_id && Number(c.user_id) === Number(postAuthorId)) {
+            if (postAuthorId && Number(c.user_id) === Number(postAuthorId)) {
                 authorLabel = '익명(글쓴이)';
-            } else if (c.user_id) {
+            } else {
                 const key = String(c.user_id);
                 if (!anonMap[key]) {
                     anonMap[key] = `익명${anonSeq++}`;
                 }
                 authorLabel = anonMap[key];
-            } else {
-                authorLabel = `익명${index + 1}`;
             }
         } else if (c.nickname) {
             authorLabel = String(c.nickname).trim();
@@ -284,11 +339,7 @@ export const postDetail = async (id) => {
         image: parsedImages,
         images: parsedImages,
         boardName: row.campus === 'chilam' ? '칠암동' : '가좌동',
-        author: row.is_anonymous
-            ? '익명'
-            : row.nickname
-            ? String(row.nickname).trim()
-            : '탈퇴한 회원',
+        author: authorOf(row),
         createdAt: formatTime(row.created_at),
         commentCount: raw_comments.filter((c) => !c.is_deleted).length,
         isScrapped: isPostScrappedByUser(row.id),
@@ -327,13 +378,7 @@ export const createPost = async ({
         is_anonymous !== undefined ? is_anonymous : isAnonymous !== undefined ? isAnonymous : true;
 
     const raw_images = images.length > 0 ? images : image_path;
-    const uri_list = Array.isArray(raw_images)
-        ? raw_images
-              .slice(0, 5)
-              .map((img) => (typeof img === 'string' ? img : img && img.uri))
-              .filter(Boolean)
-        : [];
-    const imagePath_JSON = uri_list.length > 0 ? JSON.stringify(uri_list) : null;
+    const imagePath_JSON = await uploadImages(raw_images);
 
     const { ok, data } = await requestJson('/posts', {
         method: 'POST',
@@ -382,22 +427,18 @@ export const scrap_toggle = async (postId, userId, isListing = false) => {
     }
 
     if (isListing) {
-        if (!scrappedListingsByUser[finalUserId]) {
-            scrappedListingsByUser[finalUserId] = new Set();
+        const { ok, data } = await requestJson(`/listings/${targetId}/scrap`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_id: finalUserId }),
+        });
+        if (!ok) {
+            throw new Error((data && data.error) || '스크랩 처리에 실패했습니다.');
         }
-        const key = String(targetId);
-        let scrapped = false;
-        if (scrappedListingsByUser[finalUserId].has(key)) {
-            scrappedListingsByUser[finalUserId].delete(key);
-            scrapped = false;
-        } else {
-            scrappedListingsByUser[finalUserId].add(key);
-            scrapped = true;
+        if (currentAuthUser && Array.isArray(data.scrap_listing_ids)) {
+            currentAuthUser = { ...currentAuthUser, scrap_listing_ids: data.scrap_listing_ids };
         }
-        return {
-            scrapped,
-            scrap_post_ids: currentAuthUser ? currentAuthUser.scrap_post_ids || [] : [],
-        };
+        return data;
     }
 
     const { ok, data } = await requestJson(`/posts/${targetId}/scrap`, {
@@ -454,6 +495,21 @@ export const toggleCommentLike = async (commentId, userId) => {
         currentAuthUser = { ...currentAuthUser, liked_comment_ids: data.liked_comment_ids };
     }
     return data;
+};
+
+// 댓글 삭제 (본인 댓글만)
+export const deleteComment = async (commentId, userId) => {
+    const finalUserId = getActiveUserId(userId);
+    if (!finalUserId) {
+        throw new Error('로그인이 필요한 기능입니다.');
+    }
+    const { ok, data } = await requestJson(`/comments/${commentId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+    if (!ok) throw new Error((data && data.error) || '댓글 삭제 실패');
+    return true;
 };
 
 // 8. 게시글 삭제
@@ -704,6 +760,9 @@ export const toggleReviewLike = async (reviewId, userId) => {
         body: JSON.stringify({ user_id: finalUserId }),
     });
     if (!ok) throw new Error((data && data.error) || '리뷰 좋아요 실패');
+    if (currentAuthUser && Array.isArray(data.liked_review_ids)) {
+        currentAuthUser = { ...currentAuthUser, liked_review_ids: data.liked_review_ids };
+    }
     return data;
 };
 
@@ -738,13 +797,7 @@ export const createBuildingReview = async ({
     images = [],
 }) => {
     const finalUserId = getActiveUserId(userIdOrActive(user_id));
-    const uri_list = Array.isArray(images)
-        ? images
-              .slice(0, 5)
-              .map((img) => (typeof img === 'string' ? img : img && img.uri))
-              .filter(Boolean)
-        : [];
-    const imagePath_JSON = uri_list.length > 0 ? JSON.stringify(uri_list) : null;
+    const imagePath_JSON = await uploadImages(images);
 
     const { ok, data } = await requestJson('/reviews', {
         method: 'POST',
@@ -764,7 +817,35 @@ export const createBuildingReview = async ({
     if (!ok) {
         throw new Error((data && data.error) || '리뷰 작성 실패');
     }
+    if (data && data.canWrite === false) {
+        throw new Error(data.message || '해당 주소로 된 계약서가 필요합니다.');
+    }
     return data;
+};
+
+// 저장된 로그인 정보를 DB 기준으로 새로고침 (스크랩·좋아요 목록)
+export const fetchMe = async (userId) => {
+    const { ok, status, data } = await requestJson(`/auth/me?user_id=${encodeURIComponent(userId)}`);
+    if (!ok || !data || !data.user) {
+        const err = new Error((data && data.error) || '회원 정보 조회 실패');
+        err.status = status; // 404면 탈퇴한 계정
+        throw err;
+    }
+    return data.user;
+};
+
+// 회원탈퇴 (비밀번호 확인)
+export const withdrawUser = async ({ user_id, password }) => {
+    const finalUserId = getActiveUserId(user_id);
+    if (!finalUserId) throw new Error('로그인이 필요한 기능입니다.');
+    const { ok, data } = await requestJson('/auth/withdraw', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId, password }),
+    });
+    if (!ok) throw new Error((data && data.error) || '회원탈퇴에 실패했습니다.');
+    setApiAuthUser(null);
+    return true;
 };
 
 function userIdOrActive(userId) {

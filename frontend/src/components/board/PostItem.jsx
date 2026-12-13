@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Image, Platform } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
 function extractOriginalUrl(rawUri) {
@@ -58,15 +58,13 @@ function PostItem({ post, onPress, showRegionBadge = false }) {
   const imageSource = useMemo(() => {
     if (!firstImageUri || currentStage >= 2) return null;
 
-    if (Platform.OS !== 'web') {
-      const originalUrl = extractOriginalUrl(firstImageUri);
-      if (originalUrl && currentStage === 0) {
-        return {
-          uri: originalUrl,
-          headers: getDirectHeaders(originalUrl),
-          cache: 'force-cache',
-        };
-      }
+    const originalUrl = extractOriginalUrl(firstImageUri);
+    if (originalUrl && currentStage === 0) {
+      return {
+        uri: originalUrl,
+        headers: getDirectHeaders(originalUrl),
+        cache: 'force-cache',
+      };
     }
 
     return {
@@ -77,8 +75,7 @@ function PostItem({ post, onPress, showRegionBadge = false }) {
   }, [firstImageUri, currentStage]);
 
   const handleImageError = () => {
-    const canFallbackToProxy =
-      Platform.OS !== 'web' && currentStage === 0 && Boolean(extractOriginalUrl(firstImageUri));
+    const canFallbackToProxy = currentStage === 0 && Boolean(extractOriginalUrl(firstImageUri));
     setErrorState({
       uri: firstImageUri,
       stage: canFallbackToProxy ? 1 : 2,

@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
-export default function CommentItem({ comment, onReplyPress, onLikePress, isReplyTarget }) {
+export default function CommentItem({ comment, onReplyPress, onLikePress, onDeletePress, isMine, isReplyTarget }) {
   const depth = comment.depth || 0;
   const indentPadding = Math.min(depth * 18, 108);
 
@@ -61,6 +61,14 @@ export default function CommentItem({ comment, onReplyPress, onLikePress, isRepl
               <Text style={styles.likeCountText}>{comment.like_count}</Text>
             )}
           </TouchableOpacity>
+          {isMine && (
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => onDeletePress && onDeletePress(comment)}
+            >
+              <Feather name="trash-2" size={13} color="#A6A6A6" />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 

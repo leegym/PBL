@@ -103,7 +103,7 @@ export default function Write_Screen({ initialBoardId = 'gajwa', onSuccess, onCa
       if (onSuccess) onSuccess();
     } catch (error) {
       console.error('글 작성 오류:', error);
-      setErrorMsg('글 작성 중 문제가 발생.');
+      setErrorMsg(error.message || '글 작성 중 문제가 발생.');
     } finally {
       setIsSubmitting(false);
     }

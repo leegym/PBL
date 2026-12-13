@@ -1,12 +1,11 @@
 import React, { useEffect } from "react";
-import { Alert, Platform, Text } from "react-native";
+import { Text } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { useFonts } from "expo-font";
 import { NotoSansKR_400Regular } from "@expo-google-fonts/noto-sans-kr/400Regular";
 import { NotoSansKR_700Bold } from "@expo-google-fonts/noto-sans-kr/700Bold";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "../context/AuthContext";
-import { api } from "../constants/api";
 import { syncAlarms } from "../constants/notify";
 
 if (Text.defaultProps == null) Text.defaultProps = {};
@@ -31,34 +30,10 @@ function RootNavigator() {
     }
   }, [authReady, isLoggedIn, isGuest, segments]);
 
-  // 2. 실제 로그인한 회원일 때만 생활 알림 동기화 (30초 폴링은 웹에서만 실행)
+  // 2. 실제 로그인한 회원일 때만 생활 알림을 폰 알림으로 예약
   useEffect(() => {
     if (!isLoggedIn || !user || !user.id) return;
     syncAlarms();
-    if (Platform.OS !== "web") {
-      return;
-    }
-
-    async function checkAlarms() {
-      try {
-        const alarms = await api("/api/schedules/alarms");
-        if (!Array.isArray(alarms)) return;
-
-        for (let i = 0; i < alarms.length; i++) {
-          let body = alarms[i].date;
-          if (alarms[i].body) {
-            body = alarms[i].body + "\n" + alarms[i].date;
-          }
-          Alert.alert(alarms[i].title, body);
-        }
-      } catch (e) {
-        console.log("알림 확인 실패:", e.message);
-      }
-    }
-
-    checkAlarms();
-    const timer = setInterval(checkAlarms, 30000);
-    return () => clearInterval(timer);
   }, [isLoggedIn, user?.id]);
 
   if(!authReady){

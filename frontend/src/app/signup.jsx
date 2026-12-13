@@ -16,6 +16,9 @@ import { Feather } from '@expo/vector-icons';
 import { signupUser } from '../api/boardApi';
 import { useAuth } from '../context/AuthContext';
 
+// 이메일 형식: 아이디@도메인.최상위 (공백 없이, @는 하나, 점 뒤에 최소 1글자)
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
+
 export default function SignupScreen() {
   const router = useRouter();
   const { loginSuccess } = useAuth();
@@ -36,6 +39,10 @@ export default function SignupScreen() {
     }
     if (password !== passwordConfirm) {
       Alert.alert('알림', '비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+    if (!EMAIL_PATTERN.test(email.trim())) {
+      Alert.alert('알림', '이메일을 example@gmail.com 형식으로 입력해주세요.');
       return;
     }
 

@@ -13,7 +13,7 @@ const MAX_IMAGE = 5;
 export default function BuildingReviewsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
-  const {user,requireAuth} = useAuth();
+  const {user,setUser,requireAuth} = useAuth();
 
   const buildingKey = Array.isArray(params.buildingKey) ? params.buildingKey[0] : params.buildingKey;
   const buildingName = Array.isArray(params.buildingName) ? params.buildingName[0] : params.buildingName || '일반원룸';
@@ -149,8 +149,11 @@ export default function BuildingReviewsScreen() {
       setReviews((prev) =>
         prev.map((r) => (r.id === reviewId ? { ...r, like_count: res.like_count } : r))
       );
+      if (res && Array.isArray(res.liked_review_ids)) {
+        setUser((prev) => (prev ? { ...prev, liked_review_ids: res.liked_review_ids } : prev));
+      }
     } catch (err) {
-      Alert.alert('오류', '좋아요 처리에 실패했습니다.');
+      Alert.alert('오류', err.message || '좋아요 처리에 실패했습니다.');
     }
   };
 
@@ -270,8 +273,18 @@ export default function BuildingReviewsScreen() {
                   onPress={() => handleLike(item.id)}
                   activeOpacity={0.7}
                 >
-                  <Feather name="thumbs-up" size={13} color="#C62917" />
-                  <Text style={styles.likeButtonText}>{item.like_count}</Text>
+                  {(() => {
+                    const liked = Boolean(
+                      user && Array.isArray(user.liked_review_ids) &&
+                        user.liked_review_ids.map(Number).includes(Number(item.id))
+                    );
+                    return (
+                      <>
+                        <Feather name="thumbs-up" size={13} color={liked ? '#FFFFFF' : '#C62917'} style={liked ? { backgroundColor: '#C62917', borderRadius: 6, padding: 2 } : null} />
+                        <Text style={styles.likeButtonText}>{item.like_count}</Text>
+                      </>
+                    );
+                  })()}
                 </TouchableOpacity>
               </View>
             </View>
