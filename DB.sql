@@ -14,6 +14,7 @@ CREATE TABLE users (
     campus TEXT
         CHECK (campus IN ('gajwa', 'chilam')),
     scrap_post_ids INT[] NOT NULL DEFAULT '{}',
+    scrap_listing_ids INT[] DEFAULT '{}',  -- 매물 스크랩 (board_server가 없으면 자동 추가)
     liked_post_ids INT[] NOT NULL DEFAULT '{}',
     liked_review_ids INT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

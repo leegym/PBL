@@ -180,8 +180,6 @@ def articles_table_save(law_id:int):
         inserted_count += 1
         conn.commit()
         
-
-
 law_id = laws_table_save()
 articles_table_save(law_id)
 print(law_id)

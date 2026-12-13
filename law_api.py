@@ -3,9 +3,6 @@ import json
 import re
 from bs4 import BeautifulSoup
 from typing import List
-import time
-
-start_time = time.time()
 
 # 1. API 파라미터 설정
 api_oc = "PBL0306"  # 발급받은 OC 입력
@@ -184,9 +181,6 @@ for item in original_data:
 
     result.append(it)
 
-end_time = time.time()
-
 with open("result.js","w",encoding="utf-8") as f:
     json.dump(result, f, ensure_ascii=False, indent=2)
-    print(f"총 소요시간 {end_time - start_time}")
     

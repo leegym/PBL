@@ -3,8 +3,6 @@ import time
 import random
 import pandas as pd
 
-start_time = time.time()
-
 # 검색하고자하는 위치를 영어로
 # 파일명을 저장하기위해 사용
 place = "Chiramdong" 
@@ -199,13 +197,9 @@ def run(playwright):
 
     return all_content
 
-if __name__ == "__main__":
-    with sync_playwright() as p:
-        result = run(p)
+with sync_playwright() as p:
+    result = run(p)
 
-        df = pd.DataFrame(data=result)
-        df.to_csv(f"{place}_result.csv", index=False, encoding="utf-8-sig")
-        print(f"저장 완료 ({place}_result.csv)")
-
-        end_time = time.time()
-        print(f"총 소요 시간: {end_time - start_time:.2f}초")
+    df = pd.DataFrame(data=result)
+    df.to_csv(f"{place}_result.csv", index=False, encoding="utf-8-sig")
+    print(f"저장 완료 ({place}_result.csv)")
