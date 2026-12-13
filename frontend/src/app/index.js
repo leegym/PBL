@@ -18,7 +18,7 @@ const menus = [
   { icon: "document-text-outline", name: "계약서\n분석", go: "/analysis" },
   { icon: "search-outline", name: "등기부\n비교", go: "/registry" },
   { icon: "home-outline", name: "매물\n게시판", go: "/listings" },
-  { icon: "trending-up-outline", name: "실거래가\n분석", go: "/community" },
+  { icon: "trending-up-outline", name: "시세\n분석", go: "/community" },
 ];
 
 // 메뉴 목록

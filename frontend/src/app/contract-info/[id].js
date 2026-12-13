@@ -7,7 +7,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
-import { isAnalyzed, isAnalyzing } from "../../constants/analysis";
+import { isAnalyzed, isAnalyzing, OVERALL } from "../../constants/analysis";
 import { day, isHidden, text, won } from "../../constants/format";
 import { color, s } from "../../constants/styles";
 
@@ -107,15 +107,22 @@ export default function ContractInfo() {
   } else if (analyzing) {
     body = <Notice loading title="계약서를 분석하고 있어요" />;
   } else if (data.status === "failed") {
-    body = <Notice icon="alert-circle-outline" title="계약서를 읽지 못했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
+    body = <Notice icon="alert-circle-outline" title="분석하지 못했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
   } else if (!isAnalyzed(data.status)) {
     body = <Notice icon="document-text-outline" title="아직 분석하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
   } else {
     const d = data.details || {};
     const terms = Array.isArray(d["특약사항"]) ? d["특약사항"] : [];
     const landlord = d["임대인_성명"];
+    const overall = OVERALL[data.overall_level]; // 위험 분석 전(예전에 읽기만 한 계약서)이면 없음
     body = (
       <View>
+        <TouchableOpacity style={[s.box, s.row, { padding: 14, marginBottom: 10 }]} onPress={function () { router.push("/analysis-result/" + id); }}>
+          <Ionicons name="shield-checkmark-outline" size={20} color={color.main} />
+          <Text style={{ flex: 1, fontSize: 14, fontWeight: "bold", color: color.text, marginLeft: 8 }}>특약 위험 분석 결과</Text>
+          {overall ? <Text style={{ fontSize: 13, fontWeight: "bold", color: overall.color, marginRight: 8 }}>위험도 {overall.name}</Text> : null}
+          <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>{overall ? "보러 가기 ›" : "분석하기 ›"}</Text>
+        </TouchableOpacity>
         <HomeBanner data={data} />
         {data.status === "waiting_input" ? (
           <Text style={{ fontSize: 13, color: color.orange, marginTop: 10 }}>계약일을 읽지 못했어요. 계약서를 한 번 확인해 주세요.</Text>

@@ -100,7 +100,7 @@ export function DocPages(props) {
 // [하단 탭]
 const tabs = [
   { name: "에타자취", icon: "document-text", go: "/" },
-  { name: "홈", icon: "home", go: "/life" }, // 생활관리
+  { name: "생활관리", icon: "home", go: "/life" },
   { name: "게시판", icon: "reader", go: "/community" },
   { name: "내정보", icon: "person", go: "/mypage" },
 ];

@@ -1,7 +1,7 @@
 // 게시판 화면
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, FlatList, StyleSheet, TouchableOpacity, Text, Pressable, Platform, StatusBar } from 'react-native';
+import { View, FlatList, StyleSheet, TouchableOpacity, Text, Pressable, Platform, StatusBar, Alert } from 'react-native';
 import { useRouter, Stack, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import PostItem from '../components/board/PostItem';
@@ -9,11 +9,13 @@ import { fetchPosts, BOARDS, MENU } from '../api/boardApi';
 import { useLocalSearchParams } from 'expo-router';
 import { BottomBar } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { boardCampusNotice, useBoardCampus } from '../constants/boardCampus';
 
 export default function BoardIndexScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { user, requireAuth } = useAuth();
+  const boardCampus = useBoardCampus(user); // 글 쓸 수 있는 캠퍼스 게시판 (내 집 정보 기준)
 
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('latest');
@@ -197,7 +199,12 @@ export default function BoardIndexScreen() {
           activeOpacity={0.8}
           onPress={() => {
             if (!requireAuth('게시글 작성')) return;
-            const targetBoard = selectedCategory === 'all' ? 'gajwa' : selectedCategory;
+            // 내 집 정보 캠퍼스 게시판에만 글쓰기 (통합 게시판에서는 내 캠퍼스 게시판으로)
+            if (boardCampus && selectedCategory !== 'all' && selectedCategory !== boardCampus) {
+              Alert.alert('글을 쓸 수 없어요', boardCampusNotice(boardCampus));
+              return;
+            }
+            const targetBoard = selectedCategory === 'all' ? boardCampus || 'gajwa' : selectedCategory;
             router.push(`/post/write?campus=${targetBoard}`);
           }}
         >

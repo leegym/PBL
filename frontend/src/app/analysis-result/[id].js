@@ -1,23 +1,30 @@
 // 계약서 분석 결과
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import Notice from "../../components/Notice";
 import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
-import { isAnalyzing, LEVELS } from "../../constants/analysis";
+import { isAnalyzed, isAnalyzing, LEVELS } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
-// 근거 글자로 (법령 목록 [{law_label, article_no, point}] 또는 글자)
+// 법령 이름 (RAG 근거는 law_label, 규칙표 근거는 law_name + law_type: "주택임대차보호법 시행령")
+function lawName(e) {
+  if (e.law_label) return e.law_label;
+  if (!e.law_name) return "";
+  return e.law_type && e.law_type !== "법률" ? e.law_name + " " + e.law_type : e.law_name;
+}
+
+// 근거 글자로 (법령 목록 [{law_label 또는 law_name, article_no, point}] 또는 글자)
 function evidenceText(evidence) {
   if (!evidence) return "";
   const list = Array.isArray(evidence) ? evidence : [evidence];
   return list.map(function (e) {
     if (typeof e === "string") return e;
     if (e && typeof e === "object") {
-      const head = [e.law_label, e.article_no].filter(Boolean).join(" ");
+      const head = [lawName(e), e.article_no].filter(Boolean).join(" ");
       if (head) return e.point ? head + " - " + e.point : head;
       return Object.values(e).filter(function (v) { return typeof v === "string"; }).join(" ");
     }
@@ -79,7 +86,8 @@ export default function AnalysisResult() {
   const [error, setError] = useState("");
   const [openIds, setOpenIds] = useState({}); // 펼친 특약
 
-  async function load() {
+  const load = useCallback(async function () {
+    if (!id) return;
     try {
       const result = await api("/api/contracts/" + id + "/analysis");
       setData(result);
@@ -94,11 +102,12 @@ export default function AnalysisResult() {
     } catch (e) {
       setError(e.message || "불러오기 실패");
     }
-  }
-
-  useEffect(function () {
-    if (id) load();
   }, [id]);
+
+  // 보일 때마다 갱신
+  useFocusEffect(useCallback(function () {
+    load();
+  }, [load]));
 
   // 분석 중이면 5초마다 다시 확인
   const analyzing = data && isAnalyzing(data.status);
@@ -106,7 +115,7 @@ export default function AnalysisResult() {
     if (!analyzing) return;
     const timer = setInterval(load, 5000);
     return function () { clearInterval(timer); };
-  }, [analyzing]);
+  }, [analyzing, load]);
 
   // 분석 (다시) 요청
   async function requestAnalysis() {
@@ -131,8 +140,9 @@ export default function AnalysisResult() {
     body = <Notice loading title="계약서를 분석하고 있어요" />;
   } else if (data.status === "failed") {
     body = <Notice icon="alert-circle-outline" title="분석에 실패했어요" body="잠시 후 다시 시도해 주세요." button="다시 분석하기" onPress={requestAnalysis} />;
-  } else if (data.status !== "completed") {
-    body = <Notice icon="document-text-outline" title="아직 분석하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
+  } else if (!isAnalyzed(data.status) || data.overall_level === null) {
+    // 읽기만 하고 위험 분석은 안 한 계약서도 여기서 분석 (등기부 비교에서 읽은 계약서 등)
+    body = <Notice icon="document-text-outline" title="아직 위험 분석을 하지 않은 계약서예요" button="분석하기" onPress={requestAnalysis} />;
   } else {
     body = (
       <View>

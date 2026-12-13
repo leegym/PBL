@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import TimeField from "../components/TimeField";
 import { BottomBar, Header, Text, TextInput } from "../components/ui";
 import { api, dday, shortTime } from "../constants/api";
 import { syncAlarms, typeNames } from "../constants/notify";
@@ -146,8 +147,7 @@ export default function ScheduleScreen() {
       <TextInput style={s.input} placeholder="메모 (선택)" value={memo} onChangeText={setMemo} />
       <TextInput style={s.input} placeholder="날짜 예: 2026-11-25" value={date}
         onChangeText={setDate} keyboardType="numbers-and-punctuation" />
-      <TextInput style={s.input} placeholder="알림 시각 (선택) 예: 10:00" value={time}
-        onChangeText={setTime} keyboardType="numbers-and-punctuation" />
+      <TimeField style={s.input} placeholder="알림 시각 (선택)" value={time} onChange={setTime} defaultTime="10:00" />
 
       <TouchableOpacity style={s.button} onPress={add}>
         <Text style={s.buttonText}>＋ 추가하기</Text>
