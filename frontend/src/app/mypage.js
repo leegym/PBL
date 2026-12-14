@@ -59,6 +59,8 @@ const groups = [
       { key: "move_in_reported", label: "전입신고" },
       { key: "contract_id", label: "분석한 계약서" },
     ],
+  },{
+    title: "FAQ",
   }
 ];
 
@@ -227,22 +229,6 @@ export default function MyPage() {
           </TouchableOpacity>
         </View>
 
-        {/* 자주 묻는 질문 (FAQ) */}
-        <TouchableOpacity
-          style={[s.box, s.row, { padding: 14, marginBottom: 4 }]}
-          onPress={function () { router.push("/faq"); }}
-          activeOpacity={0.7}
-        >
-          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: color.soft, alignItems: "center", justifyContent: "center", marginRight: 12 }}>
-            <Ionicons name="help-circle-outline" size={21} color={color.main} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 14, fontWeight: "bold", color: color.text }}>자주 묻는 질문 (FAQ)</Text>
-            <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서 · 등기부 · 자취 생활 · 앱 이용 안내</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={color.gray} />
-        </TouchableOpacity>
-
         <View style={ {height: 0.3, backgroundColor: '#111010', marginVertical: 16}} />
         {/* 파일별 분석 진행 현황 */}
         {isLoggedIn ? (
@@ -314,7 +300,7 @@ export default function MyPage() {
               <Text style={[s.sectionTitle, { fontSize: 15, marginTop: 22, marginBottom: 2 }]}>
                 {group.title}
               </Text>
-              {group.rows.map(function (row) {
+              {group.title != "FAQ" && group.rows.map(function (row) {
                 return (
                   <View key={row.key} style={[s.listItem, s.row, { paddingVertical: 12 }]}>
                     <Text style={{ width: 100, fontSize: 14, color: color.gray }}>{row.label}</Text>
@@ -327,6 +313,22 @@ export default function MyPage() {
             </View>
           );
         })}
+
+        {/* 자주 묻는 질문 (FAQ) */}
+        <TouchableOpacity
+          style={[s.box, s.row, { padding: 14, marginBottom: 4 }]}
+          onPress={function () { router.push("/faq"); }}
+          activeOpacity={0.7}
+        >
+          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: color.soft, alignItems: "center", justifyContent: "center", marginRight: 12 }}>
+            <Ionicons name="help-circle-outline" size={21} color={color.main} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 14, fontWeight: "bold", color: color.text }}>자주 묻는 질문 (FAQ)</Text>
+            <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서 · 등기부 · 자취 생활 · 앱 이용 안내</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={color.gray} />
+        </TouchableOpacity>
 
         {/* 회원탈퇴 */}
         {isLoggedIn ? (
