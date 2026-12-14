@@ -144,7 +144,7 @@ export default function Home() {
     <SafeAreaView style={s.page} edges={["top"]}>
       {/* 상단 바 */}
       <View style={[s.row, { paddingHorizontal: 16, height: 52 }]}>
-        <Text style={{ flex: 1, fontSize: 18, fontWeight: "bold", color: color.text }}>에타 자취</Text>
+        <Text style={{ flex: 1, fontSize: 18, fontWeight: "bold", color: color.text }}>대세</Text>
         <TouchableOpacity onPress={function () { setMenuOpen(true); }}>
           <Ionicons name="menu-outline" size={24} color={color.text} style={{ marginLeft: 14 }} />
         </TouchableOpacity>

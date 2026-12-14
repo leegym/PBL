@@ -49,7 +49,7 @@ export default function LoginScreen() {
   return (
     <View style={styles.screen}>
       <View style={styles.box}>
-        <Text style={styles.title}>에타 자취</Text>
+        <Text style={styles.title}>대세</Text>
         <Text style={styles.subtitle}>자취생활 전반을 쉽게 관리해보세요!</Text>
 
         <TextInput
