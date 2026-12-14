@@ -59,27 +59,91 @@ const client = new Client({
     port: Number(process.env.DB_PORT) || 5432
 });
 
+const PROVINCE_MAP = [
+    [/^경상남도/, '경남'], [/^경상북도/, '경북'],
+    [/^전라남도/, '전남'], [/^(전라북도|전북특별자치도)/, '전북'],
+    [/^충청남도/, '충남'], [/^충청북도/, '충북'],
+    [/^(강원특별자치도|강원도)/, '강원'], [/^(제주특별자치도|제주도)/, '제주'],
+    [/^경기도/, '경기'],
+    [/^서울(특별시|시)/, '서울'], [/^부산(광역시|시)/, '부산'],
+    [/^대구(광역시|시)/, '대구'], [/^인천(광역시|시)/, '인천'],
+    [/^광주(광역시|시)/, '광주'], [/^대전(광역시|시)/, '대전'],
+    [/^울산(광역시|시)/, '울산'], [/^세종(특별자치시|시)/, '세종'],
+];
+
+// 주소 비교용 정규화 (시·도 약칭 통일, '번지' 제거, 건물번호와 호수 사이 숫자 경계 공백만 유지)
+const normalizeAddrForMatch = (addr) => {
+    let s = String(addr || '').trim();
+    if (!s) return '';
+    s = s.replace(/[(),[\]]+/g, ' ').trim();
+    for (const [pattern, shortName] of PROVINCE_MAP) {
+        s = s.replace(pattern, shortName);
+    }
+    s = s.replace(/(\d)번지(?=\s|$|[가-힣])/g, '$1');
+    s = s.replace(/\s+/g, ' ').replace(/(?<!\d) | (?!\d)/g, '');
+    return s;
+};
+
+// 매물 건물 주소(도로명 또는 지번)와 계약서 소재지(층·호수 포함 가능)가 같은 건물인지 판별
+const isSameBuildingAddress = (listingAddr, contractAddr) => {
+    const target = normalizeAddrForMatch(listingAddr);
+    const contract = normalizeAddrForMatch(contractAddr);
+    if (!target || !contract) return false;
+
+    // 계약서에 도 이름('경남' 등)이 생략되고 '진주시 ...'부터 적힌 경우도 허용
+    const targetNoDo = target.replace(/^(경남|경북|전남|전북|충남|충북|강원|제주|경기)(?=[가-힣]+(시|군))/, '');
+    const candidates = targetNoDo !== target ? [target, targetNoDo] : [target];
+
+    for (const cand of candidates) {
+        const idx = contract.indexOf(cand);
+        if (idx !== -1) {
+            const nextChar = contract[idx + cand.length] || '';
+            // 뒤에 숫자나 '-'가 이어지면 다른 번지(예: 14 vs 140, 8 vs 8-3)이므로 제외
+            if (!/[\d-]/.test(nextChar)) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+const extractContractAddresses = (row) => {
+    const list = [];
+    if (row.property_address) list.push(String(row.property_address));
+
+    let st = row.structured_text;
+    if (typeof st === 'string') {
+        try {
+            st = JSON.parse(st);
+        } catch (e) {
+            st = null;
+        }
+    }
+    if (st && typeof st === 'object') {
+        if (st['소재지']) list.push(String(st['소재지']));
+        if (st.raw_extraction && st.raw_extraction['소재지']) list.push(String(st.raw_extraction['소재지']));
+        if (st.etc && st.etc.property_address) list.push(String(st.etc.property_address));
+    }
+    return list.map((s) => s.trim()).filter(Boolean);
+};
+
 const hasContractAddress = async(userId, targetAddress) => {
     if (!userId || !targetAddress) return false;
 
-    const struct_text = await client.query('SELECT structured_text FROM contracts WHERE user_id = $1', [userId]);
+    const contractRes = await client.query(
+        'SELECT property_address, structured_text FROM contracts WHERE user_id = $1',
+        [userId]
+    );
 
     const targetList = String(targetAddress).split(/[(),]/).map((addr) => addr.trim()).filter(Boolean);
+    if (targetList.length === 0) return false;
 
-    for (const row of struct_text.rows) {
-        let target = row.structured_text;
-        if (typeof target === 'string') {
-            try {
-                target = JSON.parse(target);
-            } catch (e) {
-                target = null;
+    for (const row of contractRes.rows) {
+        const contractAddrs = extractContractAddresses(row);
+        for (const cAddr of contractAddrs) {
+            if (targetList.some((tAddr) => isSameBuildingAddress(tAddr, cAddr))) {
+                return true;
             }
-        }
-
-        const address = target && target.etc && target.etc.property_address ? String(target.etc.property_address).trim() : '';
-
-        if (address && targetList.includes(address)) {
-            return true;
         }
     }
     return false;
@@ -933,7 +997,7 @@ app.post('/api/reviews', async(req, res) => {
         const isMatch = await hasContractAddress(Number(user_id), target_address || building_address);
 
         if (!isMatch) {
-            return res.json({ canWrite: false, message: '해당 주소로 된 계약서가 필요합니다' });
+            return res.status(403).json({ canWrite: false, error: '해당 주소로 된 계약서가 필요합니다', message: '해당 주소로 된 계약서가 필요합니다' });
         }
 
         const DB_image = Array.isArray(image_path) ? JSON.stringify(image_path.slice(0, 5)) : image_path;
