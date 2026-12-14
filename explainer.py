@@ -28,23 +28,23 @@ client = genai.Client(
 )
 
 # 등급 의견 (RAG 경로 전용)
-OPINION_MODEL = "gemini-3.8-flash"   # 등급을 정하는 핵심 판단이라 설명 생성과 같은 모델
+OPINION_MODEL = "gemini-4-hydrogen"  # 등급을 정하는 핵심 판단이라 설명 생성과 같은 모델
 OPINION_RUNS = 1                     # temperature 0이면 여러 번 물어도 같은 답이라 1번만
 OPINION_TEMPERATURE = 0
-OPINION_MAX_OUTPUT_TOKENS = 4096     # 응답 폭주 방지 (3.8-flash는 생각 토큰도 여기에 포함)
+OPINION_MAX_OUTPUT_TOKENS = 8192     # 응답 폭주 방지 (생각 토큰도 여기에 포함)
 
 # 설명 생성 (두 경로 공통)
-EXPLAIN_MODEL = "gemini-3.8-flash"
+EXPLAIN_MODEL = "gemini-4-hydrogen"
 EXPLAIN_TEMPERATURE = 0
-EXPLAIN_MAX_OUTPUT_TOKENS_BASE = 2048      # 응답 폭주 방지 (생각 토큰 포함)
+EXPLAIN_MAX_OUTPUT_TOKENS_BASE = 4096      # 응답 폭주 방지 (생각 토큰 포함)
 EXPLAIN_MAX_OUTPUT_TOKENS_PER_ITEM = 1024  # 특약 1개당 추가 허용량 (규칙표 경로 보충도 같은 양)
 
 # 규칙표 경로 보충(요약·팁·근거 설명): 설명 생성 호출에 함께 넣고, 코드 검사와 검증 LLM을 통과한 것만 씀
 HEADLINE_MAX_LEN = 40                      # 넘으면 줄여 달라고 다시 요청, 그래도 넘으면 버림
-SHORTEN_MAX_OUTPUT_TOKENS = 2048           # 긴 요약 줄이기 호출 (생각 토큰 포함)
-VERIFY_MODEL = "gemini-3.8-flash"
+SHORTEN_MAX_OUTPUT_TOKENS = 4096           # 긴 요약 줄이기 호출 (생각 토큰 포함)
+VERIFY_MODEL = "gemini-4-hydrogen"
 VERIFY_TEMPERATURE = 0
-VERIFY_MAX_OUTPUT_TOKENS_BASE = 2048       # 응답 폭주 방지 (생각 토큰 포함)
+VERIFY_MAX_OUTPUT_TOKENS_BASE = 4096       # 응답 폭주 방지 (생각 토큰 포함)
 VERIFY_MAX_OUTPUT_TOKENS_PER_FIELD = 256   # 검사할 문장 1개당 추가 허용량
 
 # 의견 보정: 다수 의견이 "일반"이어도 대분류 F(생활)일 때만 일반으로 둠 (팀 결정에 따라 끄고 켬)
@@ -423,7 +423,8 @@ def get_opinions(target: dict, articles: list[dict]) -> list[dict]:
                         "temperature": OPINION_TEMPERATURE,
                         "max_output_tokens": OPINION_MAX_OUTPUT_TOKENS,
                         "response_mime_type": "application/json",
-                        "response_json_schema": schema
+                        "response_json_schema": schema,
+                        "thinking_config": {"thinking_level": "MEDIUM"},
                     }
                 )
                 print_usage(f"{target['target_id']} 등급 의견 도출", response, OPINION_MODEL)
@@ -969,7 +970,8 @@ def call_json(label: str, model: str, prompt: str, schema: dict, temperature: fl
                     "temperature": temperature,
                     "max_output_tokens": max_tokens,
                     "response_mime_type": "application/json",
-                    "response_json_schema": schema
+                    "response_json_schema": schema,
+                    "thinking_config": {"thinking_level": "LOW"},
                 }
             )
             print_usage(label, response, model)
@@ -1253,7 +1255,8 @@ def explain_clauses(items: list[dict], rule_items: list[dict]) -> tuple[dict[str
                     "temperature": EXPLAIN_TEMPERATURE,
                     "max_output_tokens": max_tokens,
                     "response_mime_type": "application/json",
-                    "response_json_schema": schema
+                    "response_json_schema": schema,
+                    "thinking_config": {"thinking_level": "MEDIUM"},
                 }
             )
             break

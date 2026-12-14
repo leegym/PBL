@@ -16,7 +16,7 @@ client = genai.Client(
     api_key=GOOGLE_API_KEY
 )
 
-RERANK_MODEL = "gemini-3.1-flash-lite"   # 리랭커 모델 (토큰을 가장 많이 써서 저렴한 모델 사용)
+RERANK_MODEL = "gemini-3.5-flash-lite"   # 리랭커 모델 (토큰을 가장 많이 써서 저렴한 모델 사용)
 RERANK_MAX_OUTPUT_TOKENS = 4096          # 응답 폭주 방지 (정상 출력은 약 1,200~2,200)
 
 TOP_N = 5        # 최종으로 남길 조문 수

@@ -18,7 +18,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 client = genai.Client(api_key=GOOGLE_API_KEY)
 
-SLOT_MODEL = "gemini-3.8-flash"   # 특약 양식 값 추출 모델
+SLOT_MODEL = "gemini-4-hydrogen"   # 특약 양식 값 추출 모델
 
 # 규칙표: 이 파일과 같은 폴더(src)의 rules.json (실행 위치와 상관없이 찾음)
 RULES_PATH = Path(__file__).resolve().parent / "rules.json"
@@ -105,7 +105,7 @@ def extract_slots(clause_text: str, target_id: str = "") -> dict:
         config={
             "response_mime_type": "application/json",
             "temperature": 0.0,
-            "thinking_config": {"thinking_budget": 0},
+            "thinking_config": {"thinking_level": "LOW"},
         },
     )
     print_usage(f"{target_id} 특약 양식 값 추출", response, SLOT_MODEL)

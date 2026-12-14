@@ -53,13 +53,15 @@ psycopg_db = {
 }
 
 # 모델 설정
-QUERY_MODEL = "gemini-3.8-flash"   # 검색 질의(legal_query) 생성 모델
+QUERY_MODEL = "gemini-4-hydrogen"   # 검색 질의(legal_query) 생성 모델
 
 # 모델별 단가: 100만 토큰당 (입력, 출력) 달러. 출력 단가는 생각 토큰 포함
 # gemini-3.8-flash는 2026-12-31까지의 출시 할인가 (2027년부터 2배: 1.50 / 7.50)
 MODEL_PRICES = {
     "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-4-hydrogen": (1.50, 7.50),
 }
 
 # 검색 설정
@@ -173,7 +175,8 @@ def generate_legal_queries(targets: list[dict]) -> tuple[dict[str, str], dict[st
                 config={
                     "temperature": 0,
                     "response_mime_type": "application/json",
-                    "response_json_schema": LegalQueryResult.model_json_schema()
+                    "response_json_schema": LegalQueryResult.model_json_schema(),
+                    "thinking_config": {"thinking_level": "LOW"},
                 }
             )
             print_usage(f"특약 {len(targets)}개 검색 문장 생성", response, QUERY_MODEL)

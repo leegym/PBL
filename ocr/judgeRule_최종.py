@@ -25,7 +25,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")  # 예: postgresql://postgres:1234@loca
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-SLOT_MODEL = "gemini-3.8-flash"   # 특약 양식 값 추출 모델
+SLOT_MODEL = "gemini-4-hydrogen"   # 특약 양식 값 추출 모델
 
 # 규칙표: 같은 폴더에 rules.json이 있으면 쓰고, 없으면 프로젝트 루트의 rules.json 사용
 RULES_PATH = _HERE / "rules.json" if (_HERE / "rules.json").exists() else _ROOT / "rules.json"
@@ -112,7 +112,7 @@ def extract_slots(clause_text: str, target_id: str = "") -> dict:
         config={
             "response_mime_type": "application/json",
             "temperature": 0.0,
-            "thinking_config": {"thinking_budget": 0},
+            "thinking_config": {"thinking_level": "LOW"},
         },
     )
     print_usage(f"{target_id} 특약 양식 값 추출", response, SLOT_MODEL)
