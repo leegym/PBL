@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Image, ScrollView, Modal, Dimensions, Pressable, Alert, Platform, StatusBar,KeyboardAvoidingView, TextInput} from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { fetchBuildingReviews, toggleReviewLike,checkReviewPermission,createBuildingReview } from '../../api/boardApi';
+import { fetchBuildingReviews, toggleReviewLike, checkReviewPermission, createBuildingReview, deleteBuildingReview } from '../../api/boardApi';
 import { useAuth } from '../../context/AuthContext';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -157,6 +157,36 @@ export default function BuildingReviewsScreen() {
     }
   };
 
+  const handleDeleteReview = (reviewId) => {
+    if (!requireAuth('리뷰 삭제')) return;
+
+    Alert.alert('리뷰 삭제', '작성한 리뷰를 삭제하시겠습니까?', [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '삭제',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteBuildingReview(reviewId, user.id);
+            setUser((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    liked_review_ids: (prev.liked_review_ids || []).filter(
+                      (rid) => Number(rid) !== Number(reviewId)
+                    ),
+                  }
+                : prev
+            );
+            await loadReviews();
+          } catch (err) {
+            Alert.alert('오류', err.message || '리뷰 삭제에 실패했습니다.');
+          }
+        },
+      },
+    ]);
+  };
+
   const openImageViewer = (images, index) => {
     setViewerImages(images);
     setViewerIndex(index);
@@ -224,6 +254,16 @@ export default function BuildingReviewsScreen() {
                 <View style ={styles.authorHeader}>
                     <Text style={styles.authorNickname}>{item.author}</Text>
                     <Text style={styles.metaText}>{item.createdAt}</Text>
+                    <View style={{ flex: 1 }} />
+                    {Boolean(user && item.user_id && Number(item.user_id) === Number(user.id)) && (
+                      <TouchableOpacity
+                        onPress={() => handleDeleteReview(item.id)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={{ padding: 2 }}
+                      >
+                        <Feather name="trash-2" size={14} color="#A6A6A6" />
+                      </TouchableOpacity>
+                    )}
                 </View>
               {/* 별점(1~5) 및 작성자/작성시간 */}
               <View style={styles.reviewMetaRow}>

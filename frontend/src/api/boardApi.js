@@ -820,7 +820,34 @@ export const createBuildingReview = async ({
     if (data && data.canWrite === false) {
         throw new Error(data.message || '해당 주소로 된 계약서가 필요합니다.');
     }
+    listingsCache.fetchedAt = 0;
     return data;
+};
+
+// 건물 리뷰 삭제 (본인 리뷰만)
+export const deleteBuildingReview = async (reviewId, userId) => {
+    const finalUserId = getActiveUserId(userId);
+    if (!finalUserId) {
+        throw new Error('로그인이 필요한 기능입니다.');
+    }
+    const { ok, data } = await requestJson(`/reviews/${reviewId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: finalUserId }),
+    });
+    if (!ok) {
+        throw new Error((data && data.error) || '리뷰 삭제 실패');
+    }
+    if (currentAuthUser && Array.isArray(currentAuthUser.liked_review_ids)) {
+        currentAuthUser = {
+            ...currentAuthUser,
+            liked_review_ids: currentAuthUser.liked_review_ids.filter(
+                (id) => Number(id) !== Number(reviewId)
+            ),
+        };
+    }
+    listingsCache.fetchedAt = 0;
+    return true;
 };
 
 // 저장된 로그인 정보를 DB 기준으로 새로고침 (스크랩·좋아요 목록)

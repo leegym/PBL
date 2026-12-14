@@ -1011,6 +1011,44 @@ app.post('/api/reviews', async(req, res) => {
     }
 })
 
+// 건물 리뷰 삭제 (본인이 작성한 리뷰만 삭제 가능)
+app.delete('/api/reviews/:id', async(req, res) => {
+    const reviewId = Number(req.params.id);
+    const userId = Number((req.body && req.body.user_id) || req.query.user_id || req.headers['x-user-id']);
+
+    if (!userId) {
+        return res.status(401).json({ error: '로그인이 필요한 기능입니다.' });
+    }
+
+    try {
+        const found = await client.query('SELECT user_id FROM reviews WHERE id = $1', [reviewId]);
+        if (found.rows.length === 0) {
+            return res.status(404).json({ error: '삭제되었거나 없는 리뷰입니다.' });
+        }
+        if (Number(found.rows[0].user_id) !== userId) {
+            return res.status(403).json({ error: '본인이 쓴 리뷰만 삭제할 수 있습니다.' });
+        }
+    } catch (err) {
+        console.error('리뷰 삭제 권한 확인 에러:', err);
+        return res.status(500).json({ error: '리뷰 삭제 실패' });
+    }
+
+    try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM reviews WHERE id = $1 AND user_id = $2', [reviewId, userId]);
+        await client.query(
+            'UPDATE users SET liked_review_ids = array_remove(liked_review_ids, $1) WHERE $1 = ANY(liked_review_ids)',
+            [reviewId]
+        );
+        await client.query('COMMIT');
+        res.json({ success: true });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('리뷰 삭제 에러:', err);
+        res.status(500).json({ error: '리뷰 삭제 실패' });
+    }
+});
+
 app.listen(Number(process.env.BOARD_PORT) || 8080, () => {
     console.log("백엔드 서버가 실행중");
 });

@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   ActivityIndicator,
   Alert,
@@ -16,6 +17,7 @@ import {
   Pressable,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import {
   postDetail,
@@ -37,6 +39,7 @@ export default function PostDetailScreen() {
   const isListing = type === 'listing';
 
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const inputRef = useRef(null);
   const { user, setUser, requireAuth } = useAuth();
 
@@ -47,6 +50,18 @@ export default function PostDetailScreen() {
   const [replyTarget, setReplyTarget] = useState(null);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const targetPostId = post && post.id ? post.id : Array.isArray(id) ? id[0] : id;
 
@@ -268,12 +283,12 @@ export default function PostDetailScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* 상단 헤더 */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Feather name="chevron-left" size={24} color="#292929" />
         </TouchableOpacity>
@@ -287,7 +302,14 @@ export default function PostDetailScreen() {
         </View>
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isListing && { paddingBottom: 24 + insets.bottom },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.postBox}>
           {isListing ? (
             <View style={styles.listingDetailWrap}>
@@ -576,7 +598,12 @@ export default function PostDetailScreen() {
       )}
 
       {!isListing && (
-        <View style={styles.inputBar}>
+        <View
+          style={[
+            styles.inputBar,
+            { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8) + 4 },
+          ]}
+        >
           <TouchableOpacity
             style={styles.anonCheck}
             onPress={() => setIsAnonymous(!isAnonymous)}
@@ -611,7 +638,7 @@ export default function PostDetailScreen() {
         onRequestClose={() => setViewerVisible(false)}
       >
         <View style={styles.modalBackground}>
-          <View style={styles.modalHeader}>
+          <View style={[styles.modalHeader, { top: insets.top + 12 }]}>
             <Text style={styles.modalCountText}>
               {viewerIndex + 1} / {postImages.length}
             </Text>
@@ -661,7 +688,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 50,
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F2F2F2',
@@ -831,7 +857,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingTop: 8,
+    paddingBottom: 8,
     borderTopWidth: 1,
     borderTopColor: '#F2F2F2',
     backgroundColor: '#FFFFFF',
@@ -840,12 +867,15 @@ const styles = StyleSheet.create({
   anonText: { fontSize: 12, fontWeight: '600', color: '#A6A6A6' },
   input: {
     flex: 1,
+    minHeight: 38,
     backgroundColor: '#F5F5F5',
     borderRadius: 18,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: Platform.OS === 'android' ? 6 : 8,
     fontSize: 14,
     color: '#292929',
+    includeFontPadding: false,
+    textAlignVertical: 'center',
   },
   sendButton: { padding: 8, marginLeft: 4 },
   modalBackground: {
