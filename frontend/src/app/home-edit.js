@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Header, Text, TextInput } from "../components/ui";
 import { api } from "../constants/api";
+import { syncAlarms } from "../constants/notify";
 import { won } from "../constants/format";
 import { color, s } from "../constants/styles";
 
@@ -86,6 +87,7 @@ export default function HomeEdit() {
     setSaving(true);
     try {
       await api("/api/residences/current", "PUT", form);
+      syncAlarms(); // 퇴실·전입신고 폰 알림을 바뀐 내 집 정보로 다시 예약
       router.back();
     } catch (e) {
       Alert.alert("저장 실패", e.message);

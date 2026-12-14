@@ -120,6 +120,20 @@ def room_type_of(text):
     return "etc"
 
 
+# 월세 내는 날 글자 → 날짜 1~31 (예: "매월 25일" → 25, "매월 말일" → 31, 못 읽으면 None)
+# 31은 그 달 마지막 날로 봄 (앱 캘린더·알림에서 30일까지 있는 달은 30일)
+def pay_day_of(text):
+    if not text:
+        return None
+    text = str(text)
+    if "말일" in text:
+        return 31
+    match = re.search(r"(\d{1,2})\s*일", text)
+    if match and 1 <= int(match.group(1)) <= 31:
+        return int(match.group(1))
+    return None
+
+
 # 면적 글자 → ㎡ (평이면 ㎡로 바꿈)
 def area_of(text):
     if not text:
@@ -190,7 +204,7 @@ def lease_of(columns):
 def residence_values(data, columns, campus):
     address = columns["property_address"] or ""
     lease_start, lease_end = lease_of(columns)
-    return {
+    values = {
         "address": address,
         "dong": dong_of(address),
         "campus": campus if campus in ("gajwa", "chilam") else None,
@@ -200,7 +214,12 @@ def residence_values(data, columns, campus):
         "monthly_rent": columns["monthly_rent"] or 0,  # 전세이거나 못 읽으면 0
         "lease_start": lease_start,
         "lease_end": lease_end,
-    }, home_problem(columns, data.get("계약구분"))
+    }
+    # 월세 내는 날: 계약서에서 읽었을 때만 넣음 (못 읽으면 내 집 정보에 적어 둔 값을 그대로 둠)
+    pay_day = pay_day_of(data.get("월세_지불일"))
+    if pay_day:
+        values["rent_pay_day"] = pay_day
+    return values, home_problem(columns, data.get("계약구분"))
 
 
 # DB 저장: 계약서 칸 채우기 + 내 집 정보 자동 채우기 (못 읽은 값이 있어도 채움, 커밋은 부르는 쪽에서)
