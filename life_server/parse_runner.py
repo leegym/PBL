@@ -1,5 +1,5 @@
 # 계약서 읽기(파싱) 실행 (life_server ↔ 채희 님 OCR 코드 연결)
-# 채희 님 코드: 프로젝트 루트의 OCRfinally_최종.py (함수만 빌려 씀, 파일은 안 고침)
+# 채희 님 코드: 프로젝트 루트의 ocr/OCRfinally_마스킹.py (함수만 빌려 씀, 파일은 안 고침)
 # 흐름: PDF → 페이지 그림 → (가리기: OCR 코드에 mask_and_hash_image가 있을 때만, 지금은 꺼 둠)
 #       → Upstage Document Parse로 글자 읽기 → Solar로 항목 뽑기
 #       → contracts에 저장 + 마이페이지 '내 집 정보'(residences) 자동 채우기
@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from psycopg2.extras import Json
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OCR_FILE = os.path.join(ROOT_DIR, "OCRfinally_최종.py")
+OCR_FILE = os.path.join(ROOT_DIR, "ocr/OCRfinally_마스킹.py")
 
 # 꼭 필요한 .env 값 (life_server/.env) — 채희 님 코드가 불러올 때 확인함
 REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_PASSWORD"]
@@ -36,7 +36,7 @@ def setup_problem():
     if packages:
         return "계약서 읽기에 필요한 프로그램이 없어요. pip install " + " ".join(packages) + " 를 실행해 주세요"
     if not os.path.exists(OCR_FILE):
-        return "OCR 코드(OCRfinally_최종.py)를 찾을 수 없어요"
+        return "OCR 코드(ocr/OCRfinally_마스킹.py)를 찾을 수 없어요"
     return ""
 
 
