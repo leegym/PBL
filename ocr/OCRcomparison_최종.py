@@ -90,6 +90,8 @@ def fetch_registry_from_db(conn, registry_id: int) -> tuple[dict, dict] | None:
         data["근저당_채권최고액_목록"] = [
             {"순위번호": None, "채권최고액": row["mortgage_total"], "근저당권자": None}
         ]
+    if not data.get("신탁등기") and row.get("has_trust") is not None:
+        data["신탁등기"] = {"신탁등기_여부": bool(row["has_trust"])}
 
     return dict(row), data
 
@@ -187,13 +189,13 @@ def _normalize_name(name: str) -> str:
 
 
 def is_masked_name_match(landlord_name: str, owner_name: str) -> bool:
-    """임대인 이름(예: '김*민')의 앞글자와 마지막 글자가 소유자 이름과 모두 같은지 확인"""
+    """임대인 이름에 '*'가 없으면 전체 일치, '*'가 있을 때만 앞·마지막 글자 일치 여부 확인"""
     l_clean = _normalize_name(landlord_name)
     o_clean = _normalize_name(owner_name)
     if not l_clean or not o_clean:
         return False
-    if l_clean == o_clean:
-        return True
+    if "*" not in l_clean:
+        return l_clean == o_clean
     if len(l_clean) >= 2 and len(o_clean) >= 2:
         return l_clean[0] == o_clean[0] and l_clean[-1] == o_clean[-1]
     return False
@@ -208,7 +210,7 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
     """DB에서 불러온 계약서와 등기부등본 핵심 항목을 교차 점검합니다."""
     notes: list[str] = []
 
-    # 1. 임대인 이름(앞/마지막 글자) vs 등기부 소유자 이름 및 지분 과반수 확인
+    # 1. 임대인 이름 vs 등기부 소유자 이름 및 지분 과반수 확인
     landlord = (contract_data.get("임대인_성명") or "").strip()
     owners_raw = [
         o for o in registry_data.get("소유자_목록", [])
@@ -224,12 +226,12 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
         only_owner = owner_names[0]
         if is_masked_name_match(landlord, only_owner):
             notes.append(
-                f"[1. 소유자/임대인 확인] 임대인('{landlord}')의 앞·마지막 글자가 "
+                f"[1. 소유자/임대인 확인] 임대인('{landlord}')이 "
                 f"등기부 단독 소유자('{only_owner}')와 일치합니다."
             )
         else:
             notes.append(
-                f"[1. 소유자/임대인 확인] 불일치 주의: 계약서 임대인('{landlord}')의 앞·마지막 글자가 "
+                f"[1. 소유자/임대인 확인] 불일치 주의: 계약서 임대인('{landlord}')이 "
                 f"등기부 단독 소유자('{only_owner}')와 다릅니다."
             )
     else:
@@ -239,7 +241,7 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
         ]
         if not matched_owners:
             notes.append(
-                f"[1. 소유자/임대인 확인] 불일치 주의: 계약서 임대인('{landlord}')의 앞·마지막 글자와 일치하는 "
+                f"[1. 소유자/임대인 확인] 불일치 주의: 계약서 임대인('{landlord}')과 일치하는 "
                 f"소유자가 등기부 공동소유자({owner_names}) 중에 없습니다."
             )
         else:
@@ -257,12 +259,12 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
 
                 if is_majority:
                     notes.append(
-                        f"[1. 소유자/임대인 확인] 임대인('{landlord}')의 앞·마지막 글자가 공동소유자 중 한 명과 일치하며, "
+                        f"[1. 소유자/임대인 확인] 임대인('{landlord}')이 공동소유자 중 한 명과 일치하며, "
                         f"보유 지분이 총 지분의 과반수({pct_str})를 충족합니다."
                     )
                 else:
                     notes.append(
-                        f"[1. 소유자/임대인 확인] 과반수 미달 주의: 임대인('{landlord}')의 앞·마지막 글자가 공동소유자 중 한 명과 일치하나 "
+                        f"[1. 소유자/임대인 확인] 과반수 미달 주의: 임대인('{landlord}')이 공동소유자 중 한 명과 일치하나 "
                         f"보유 지분({pct_str})이 총 지분의 과반수(50% 초과)에 미치지 못합니다. "
                         f"다른 공동소유자 동의 또는 위임 여부를 확인하세요."
                     )
@@ -272,7 +274,7 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
                     for o in owners_raw
                 )
                 notes.append(
-                    f"[1. 소유자/임대인 확인] 임대인('{landlord}')의 앞·마지막 글자와 일치하는 소유자가 있으나 "
+                    f"[1. 소유자/임대인 확인] 임대인('{landlord}')과 일치하는 소유자가 있으나 "
                     f"지분 비율을 자동 계산할 수 없습니다. 지분 내역을 직접 확인하세요: [{share_summary}]"
                 )
 
@@ -319,6 +321,31 @@ def cross_check_contract_and_registry(contract_data: dict, registry_data: dict) 
             f"보증금 중 최대 2,500만 원까지 최우선변제를 받을 수 있습니다. "
             f"(※ 실제 최우선변제 적용 금액·기준은 주택임대차보호법 시행령상 지역별 기준 및 방공제 한도·비율에 따라 달라질 수 있습니다.)"
         )
+
+    # 4. 신탁·권리제한 확인
+    trust_info = registry_data.get("신탁등기") or {}
+    has_trust = bool(trust_info.get("신탁등기_여부")) if isinstance(trust_info, dict) else bool(trust_info)
+
+    risk_rights = registry_data.get("갑구_위험권리") or {}
+    risk_keys = ["가압류", "압류", "경매개시결정", "가처분", "가등기", "예고등기"]
+    detected_risks = [
+        key for key in risk_keys
+        if isinstance(risk_rights, dict) and bool(risk_rights.get(key))
+    ]
+
+    if not has_trust and not detected_risks:
+        notes.append("[4. 신탁·권리제한 확인] 확인된 신탁·권리제한 없음")
+    else:
+        if has_trust:
+            notes.append(
+                "[4. 신탁·권리제한 확인] 주의: 신탁등기가 설정된 부동산입니다. "
+                "신탁원부 확인 및 수탁자(신탁회사)의 임대차 동의 여부를 반드시 확인하세요."
+            )
+        for risk in detected_risks:
+            notes.append(
+                f"[4. 신탁·권리제한 확인] 주의: {risk} 등기가 확인되었습니다. "
+                f"보증금 반환에 위험이 있을 수 있으므로 권리관계를 반드시 확인하세요."
+            )
 
     return notes
 
