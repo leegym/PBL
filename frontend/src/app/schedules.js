@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import DateField from "../components/DateField";
 import TimeField from "../components/TimeField";
 import { BottomBar, Header, Text, TextInput } from "../components/ui";
 import { api, dday, shortTime } from "../constants/api";
@@ -60,7 +61,7 @@ export default function ScheduleScreen() {
     }
     // 날짜 검사
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
-      Alert.alert("날짜를 2026-11-25 모양으로 적어주세요");
+      Alert.alert("날짜를 골라주세요");
       return;
     }
 
@@ -145,8 +146,7 @@ export default function ScheduleScreen() {
       <Text style={[s.title, { marginTop: 24 }]}>일정 추가</Text>
       <TextInput style={s.input} placeholder="예: 11월 월세 내기" value={title} onChangeText={setTitle} />
       <TextInput style={s.input} placeholder="메모 (선택)" value={memo} onChangeText={setMemo} />
-      <TextInput style={s.input} placeholder="날짜 예: 2026-11-25" value={date}
-        onChangeText={setDate} keyboardType="numbers-and-punctuation" />
+      <DateField style={s.input} placeholder="날짜 고르기" value={date} onChange={setDate} />
       <TimeField style={s.input} placeholder="알림 시각 (선택)" value={time} onChange={setTime} defaultTime="10:00" />
 
       <TouchableOpacity style={s.button} onPress={add}>
