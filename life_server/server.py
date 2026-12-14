@@ -31,8 +31,8 @@ import analysis_runner  # 계약서 특약 위험 분석 (진철 님 contract_an
 import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
 import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
 
-# DB 연결
-load_dotenv()
+# DB 연결 (.env 값이 바뀌어 서버가 자동 재시작될 때도 새 값을 덮어쓰도록 override=True)
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=True)
 conn = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
 conn.autocommit = True
 cur = conn.cursor(cursor_factory=RealDictCursor)  # dict 결과

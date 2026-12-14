@@ -20,10 +20,10 @@ from psycopg2.extras import Json, execute_values
 
 load_dotenv()
 
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")  # 예: postgresql://postgres:1234@localhost:5432/pbl_db
 
-client = genai.Client(api_key=GOOGLE_API_KEY)
+client = genai.Client(api_key=GEMINI_API_KEY)
 
 SLOT_MODEL = "gemini-3.8-flash"   # 특약 양식 값 추출 모델
 
