@@ -832,8 +832,8 @@ def get_contract(contract_id):
 # [계약서 분석]
 # "분석하기" = 계약서 읽기(OCR·파싱) → 특약 위험 분석 (run_analysis)
 #   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
-#   2) 읽기: 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장,
-#      마이페이지 '내 집 정보'(residences) 자동 채움
+#   2) 읽기: 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장
+#      마이페이지 '내 집 정보'(residences)는 자동으로 안 채움 → 읽은 결과 화면에서 사용자가 "넣기"를 누르면 채움 (/residence)
 #      계약서를 올릴 때 사전 OCR(run_contract_ocr)로 미리 읽어 뒀으면 그 결과를 씀 (돌고 있으면 끝날 때까지 기다림)
 #   3) 위험 분석: analysis_runner가 진철 님 코드(contract_analysis_final)로 특약사항 분석 → contract_findings 저장
 #   4) 끝나면 status는 'completed'(계약일 못 읽으면 'waiting_input'), contracts.overall_level에 종합 위험도
@@ -860,7 +860,7 @@ def mark_failed(contract_id):
         db.close()
 
 
-# 계약서 읽기 → contracts·내 집 정보 저장, 반환: 읽은 뒤 상태(completed / waiting_input) (run_analysis에서 씀)
+# 계약서 읽기 → contracts 저장, 반환: 읽은 뒤 상태(completed / waiting_input) (run_analysis에서 씀)
 # 사전 OCR이 돌고 있으면 기다렸다가 그 결과를 씀 (run_parse와 같은 방식)
 # 이어서 위험 분석을 하니 저장한 뒤에도 status는 'processing'(분석 중)으로 둠
 def parse_contract(contract):
@@ -884,11 +884,11 @@ def parse_contract(contract):
             markdown, data = parse_runner.read_document(full_path(contract), "contract")
 
         with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
-            status, reason = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
+            status, _ = parse_runner.save(c, contract_id, contract["user_id"], markdown, data)
             c.execute("UPDATE contracts SET status = 'processing' WHERE id = %s", (contract_id,))
     finally:
         db.close()
-    print("[읽기 완료] 계약서", contract_id, "상태", status, "/ 내 집 정보 채움" + ("" if reason is None else " (" + reason + " 기본값으로 넣음)"))
+    print("[읽기 완료] 계약서", contract_id, "상태", status)
     return status
 
 
@@ -1001,11 +1001,13 @@ def get_contract_parsed(contract_id):
     if contract is None:
         return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
 
-    # 이 계약서로 채운 내 집 정보 (없으면 None)
+    # 이 계약서로 채운 내 집 정보 (없으면 None) + 지금 내 집 정보가 다른 집인지 (넣으면 그 집 대신 이 계약서 집이 됨)
     with conn.cursor(cursor_factory=RealDictCursor) as c:
         c.execute("SELECT id, address, is_current FROM residences WHERE user_id = %s AND contract_id = %s ORDER BY id DESC LIMIT 1",
                   (get_user_id(), contract_id))
         home = c.fetchone()
+        c.execute("SELECT contract_id FROM residences WHERE user_id = %s AND is_current ORDER BY id DESC LIMIT 1", (get_user_id(),))
+        current = c.fetchone()
 
     return send({
         "id": contract_id,
@@ -1020,10 +1022,29 @@ def get_contract_parsed(contract_id):
         "property_address": contract["property_address"],
         "details": contract["structured_text"] or {},  # 채희 님 코드가 뽑은 항목 전체 (계약구분, 면적, 특약사항 …)
         "residence": home,
+        "other_home": current is not None and current["contract_id"] != contract_id,
         # 계약서에서 못 읽은 내 집 정보 항목 (예: "월세를 읽지 못해서", 다 읽었으면 None)
-        # 내 집 정보가 있으면 그 항목은 기본값으로 넣은 것, 없으면 예전에 그 이유로 못 넣은 것
+        # 내 집 정보에 넣었으면 그 항목은 기본값으로 넣은 것, 안 넣었으면 넣을 때 기본값으로 들어갈 것
         "home_problem": parse_runner.home_problem(contract, (contract["structured_text"] or {}).get("계약구분")),
     })
+
+
+# 계약서에서 읽은 내용을 내 집 정보에 넣기 (읽은 결과 화면의 "넣기" 버튼, 자동으로는 안 넣음)
+@app.route("/api/contracts/<int:contract_id>/residence", methods=["POST"])
+def fill_home_from_contract(contract_id):
+    contract = find_contract(contract_id)
+    if contract is None:
+        return send({"error": "삭제되었거나 없는 계약서예요"}, 404)
+    if contract["status"] not in ("completed", "waiting_input") or not contract["structured_text"]:
+        return send({"error": "계약서를 다 읽은 뒤에 넣을 수 있어요"}, 409)
+
+    db = new_db()
+    try:
+        with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
+            reason = parse_runner.fill_home(c, contract_id, contract["user_id"], contract["structured_text"])
+    finally:
+        db.close()
+    return send({"residence": current_residence(), "home_problem": reason})
 
 
 # 내 집 정보 (지금 사는 집, 없으면 null)
@@ -1114,12 +1135,15 @@ def residence_input(body):
 # 내 집 정보 직접 입력·수정 (지금 사는 집이 있으면 고치고, 없으면 새로 만듦)
 @app.route("/api/residences/current", methods=["PUT"])
 def save_current_residence():
-    values, problem = residence_input(request.get_json(silent=True) or {})
+    body = request.get_json(silent=True) or {}
+    home = current_residence()
+    if home and (home["address"] or "").strip():
+        body = dict(body, address=home["address"])  # 주소가 있는 집은 주소를 못 고침 → 원래 주소 그대로
+    values, problem = residence_input(body)
     if problem:
         return send({"error": problem}, 400)
 
     names = list(values)
-    home = current_residence()
     with conn.cursor() as c:
         if home:
             c.execute("UPDATE residences SET " + ", ".join(name + " = %s" for name in names) + " WHERE id = %s",

@@ -2,7 +2,8 @@
 # 채희 님 코드: 프로젝트 루트의 ocr/OCRfinally_마스킹.py (함수만 빌려 씀, 파일은 안 고침)
 # 흐름: PDF → 페이지 그림 → (가리기: OCR 코드에 mask_and_hash_image가 있을 때만, 지금은 꺼 둠)
 #       → Upstage Document Parse로 글자 읽기 → Solar로 항목 뽑기
-#       → contracts에 저장 + 마이페이지 '내 집 정보'(residences) 자동 채우기
+#       → contracts에 저장
+# 마이페이지 '내 집 정보'(residences)는 자동으로 안 채움: 계약서 읽은 결과 화면에서 "넣기"를 누르면 fill_home으로 채움
 import importlib.util
 import os
 import re
@@ -222,8 +223,8 @@ def residence_values(data, columns, campus):
     return values, home_problem(columns, data.get("계약구분"))
 
 
-# DB 저장: 계약서 칸 채우기 + 내 집 정보 자동 채우기 (못 읽은 값이 있어도 채움, 커밋은 부르는 쪽에서)
-# 반환: (contracts.status, 못 읽어서 기본값으로 넣은 항목 안내 또는 None)
+# DB 저장: 계약서 칸 채우기 (내 집 정보는 안 건드림, 커밋은 부르는 쪽에서)
+# 반환: (contracts.status, 내 집 정보에 넣으면 기본값으로 들어갈 항목 안내 또는 None)
 def save(cur, contract_id, user_id, markdown, data):
     columns = contract_columns(data)
     cur.execute(
@@ -235,14 +236,20 @@ def save(cur, contract_id, user_id, markdown, data):
     )
     if cur.rowcount == 0:
         raise ValueError("읽는 동안 계약서가 삭제됐어요")
+    return columns["status"], home_problem(columns, data.get("계약구분"))
 
+
+# 계약서에서 읽은 내용으로 내 집 정보 채우기 (사용자가 "넣기"를 눌렀을 때만, 커밋은 부르는 쪽에서)
+# 못 읽은 값이 있어도 기본값으로 채움, 반환: 못 읽어서 기본값으로 넣은 항목 안내 또는 None
+def fill_home(cur, contract_id, user_id, data):
+    columns = contract_columns(data)
     cur.execute("SELECT campus FROM users WHERE id = %s", (user_id,))
     user = cur.fetchone()
     campus = user["campus"] if user else None
 
     home, reason = residence_values(data, columns, campus)
 
-    # 이 계약서로 만든 집이 있으면 고치고, 없으면 새로 (가장 최근에 읽은 계약서가 '지금 사는 집')
+    # 이 계약서로 만든 집이 있으면 고치고, 없으면 새로 (넣은 집이 '지금 사는 집'이 됨)
     cur.execute("SELECT id FROM residences WHERE user_id = %s AND contract_id = %s ORDER BY id DESC LIMIT 1",
                 (user_id, contract_id))
     existing = cur.fetchone()
@@ -255,4 +262,4 @@ def save(cur, contract_id, user_id, markdown, data):
         cur.execute("INSERT INTO residences (user_id, contract_id, " + ", ".join(names) + ", is_current) VALUES (%s, %s, "
                     + ", ".join(["%s"] * len(names)) + ", true)",
                     [user_id, contract_id] + [home[name] for name in names])
-    return columns["status"], reason
+    return reason

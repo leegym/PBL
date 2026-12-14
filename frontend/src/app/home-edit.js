@@ -1,4 +1,5 @@
-// 내 집 정보 수정 (계약서 분석으로 채워진 값을 고치거나, 직접 입력)
+// 내 집 정보 수정 (계약서 분석으로 채워진 값을 고치거나, 직접 입력) — 이미 있는 집은 주소를 못 고침
+import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -50,6 +51,7 @@ function Choice(props) {
 export default function HomeEdit() {
   const [form, setForm] = useState(null);
   const [isNew, setIsNew] = useState(false);
+  const [addressLocked, setAddressLocked] = useState(false); // 주소가 이미 있는 집이면 주소 못 고침
   const [saving, setSaving] = useState(false);
 
   useEffect(function () {
@@ -57,6 +59,7 @@ export default function HomeEdit() {
       .then(function (home) {
         const found = home && home.id ? home : null;
         setIsNew(!found);
+        setAddressLocked(!!(found && String(found.address || "").trim()));
         setForm(toForm(found));
       })
       .catch(function (e) {
@@ -110,8 +113,16 @@ export default function HomeEdit() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
           <Text style={[s.sectionTitle, { fontSize: 15, marginBottom: 10 }]}>집 정보</Text>
-          <Label>주소 *</Label>
-          <TextInput style={s.input} placeholder="예: 경상남도 진주시 진주대로 501" value={form.address} onChangeText={set("address")} />
+          <Label>주소 *{addressLocked ? " (수정불가)" : ""}</Label>
+          {addressLocked ? (
+            // 주소 잠금 (회색 글자 + 자물쇠)
+            <View style={[s.input, s.row, { backgroundColor: "#eceef1" }]}>
+              <Text style={{ flex: 1, fontSize: 15, color: color.gray }}>{form.address}</Text>
+              <Ionicons name="lock-closed" size={16} color="#aaa" style={{ marginLeft: 8 }} />
+            </View>
+          ) : (
+            <TextInput style={s.input} placeholder="예: 경상남도 진주시 진주대로 501" value={form.address} onChangeText={set("address")} />
+          )}
           <Label>법정동 (비우면 주소에서 찾아요)</Label>
           <TextInput style={s.input} placeholder="예: 가좌동" value={form.dong} onChangeText={set("dong")} />
           <Label>캠퍼스</Label>

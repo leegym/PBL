@@ -108,7 +108,7 @@ export default function MyPage() {
   const { user, isLoggedIn, logout, requireAuth } = useAuth();
   const [analyses, setAnalyses] = useState([]); // 분석 요청한 계약서
   const [comparisons, setComparisons] = useState([]); // 계약서·등기부 비교 현황
-  const [home, setHome] = useState(null); // 내 집 정보 (계약서 분석하면 자동으로 채워짐)
+  const [home, setHome] = useState(null); // 내 집 정보 (계약서 읽은 결과에서 "넣기"를 누르거나 직접 입력)
   const analyzingRef = useRef(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false); // 회원탈퇴 창
   const [withdrawPw, setWithdrawPw] = useState("");
@@ -280,7 +280,7 @@ export default function MyPage() {
               {home ? home.address || "주소를 읽지 못했어요 (수정에서 적어 주세요)" : "등록된 집이 없어요"}
             </Text>
             {!home && isLoggedIn ? (
-              <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서를 분석하면 자동으로 채워져요</Text>
+              <Text style={{ fontSize: 12, color: color.gray, marginTop: 2 }}>계약서 분석 결과에서 넣거나 직접 입력할 수 있어요</Text>
             ) : null}
           </View>
           {/* 수정 / 직접 입력 */}

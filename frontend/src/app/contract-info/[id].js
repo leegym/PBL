@@ -1,5 +1,6 @@
-// 계약서 읽은 결과 (분석하기 → OCR·파싱으로 읽은 항목)
+// 계약서 읽은 결과 (분석하기 → OCR·파싱으로 읽은 항목) + 내 집 정보에 넣을지 고르기
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,7 +10,10 @@ import { Header, Text } from "../../components/ui";
 import { api } from "../../constants/api";
 import { isAnalyzed, isAnalyzing, OVERALL } from "../../constants/analysis";
 import { day, isHidden, text, won } from "../../constants/format";
+import { syncAlarms } from "../../constants/notify";
 import { color, s } from "../../constants/styles";
+
+const SKIP_KEY = "@home_skip_"; // + 계약서 번호: 내 집 정보에 '안 넣기'를 고른 계약서
 
 // 한 줄 (이름 왼쪽, 값 오른쪽)
 function Row(props) {
@@ -30,9 +34,9 @@ function Section(props) {
   );
 }
 
-// 내 집 정보에 넣었는지 알려 주는 칸
+// 내 집 정보 칸: 이미 넣었으면 보러·고치러 가기, 아직이면 넣을지 고르는 버튼 (자동으로는 안 넣음)
 function HomeBanner(props) {
-  const data = props.data;
+  const { data, skipped, busy, onFill, onSkip } = props;
   if (data.residence) {
     // 못 읽은 값이 있으면 기본값(주소 빈칸·월세 0원·계약 기간 2년)으로 넣었으니 고치라고 안내
     const fix = data.home_problem && data.residence.is_current;
@@ -50,11 +54,42 @@ function HomeBanner(props) {
       </TouchableOpacity>
     );
   }
-  const reason = data.home_problem || "읽은 내용이 부족해서";
+  // '안 넣기'를 골랐으면 작게 (마음이 바뀌면 다시 넣을 수 있게)
+  if (skipped) {
+    return (
+      <View style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]}>
+        <Ionicons name="home-outline" size={20} color={color.gray} />
+        <Text style={{ flex: 1, fontSize: 14, color: color.gray, marginLeft: 8 }}>내 집 정보에 넣지 않았어요</Text>
+        <TouchableOpacity onPress={onFill} disabled={busy} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>{busy ? "넣는 중…" : "넣기 ›"}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
   return (
-    <View style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]}>
-      <Ionicons name="information-circle-outline" size={20} color={color.gray} />
-      <Text style={{ flex: 1, fontSize: 14, color: color.text, marginLeft: 8 }}>{reason} 내 집 정보에는 넣지 못했어요</Text>
+    <View style={[s.box, { padding: 14, backgroundColor: color.soft }]}>
+      <View style={[s.row, { alignItems: "flex-start" }]}>
+        <Ionicons name="home" size={20} color={color.main} />
+        <View style={{ flex: 1, marginLeft: 8 }}>
+          <Text style={{ fontSize: 14, fontWeight: "bold", color: color.text }}>이 계약서 내용을 내 집 정보에 넣을까요?</Text>
+          {data.other_home ? (
+            <Text style={{ fontSize: 12, color: color.orange, marginTop: 4 }}>지금 내 집 정보는 이 계약서 집으로 바뀌어요</Text>
+          ) : null}
+          {data.home_problem ? (
+            <Text style={{ fontSize: 12, color: color.orange, marginTop: 4 }}>{data.home_problem} 그 항목은 기본값으로 넣어요</Text>
+          ) : null}
+        </View>
+      </View>
+      <View style={[s.row, { marginTop: 12 }]}>
+        <TouchableOpacity style={{ flex: 1, borderRadius: 20, paddingVertical: 10, alignItems: "center", backgroundColor: "#e6e8eb" }}
+          onPress={onSkip} disabled={busy}>
+          <Text style={{ fontSize: 14, fontWeight: "bold", color: "#555" }}>안 넣기</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[{ flex: 1, marginLeft: 8, borderRadius: 20, paddingVertical: 10, alignItems: "center", backgroundColor: color.main }, busy && { opacity: 0.6 }]}
+          onPress={onFill} disabled={busy}>
+          <Text style={{ fontSize: 14, fontWeight: "bold", color: "#fff" }}>{busy ? "넣는 중…" : "넣기"}</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -65,6 +100,15 @@ export default function ContractInfo() {
 
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [skipped, setSkipped] = useState(false); // 내 집 정보에 '안 넣기'를 골랐는지 (폰에 기억)
+  const [filling, setFilling] = useState(false);
+
+  useEffect(function () {
+    if (!id) return;
+    AsyncStorage.getItem(SKIP_KEY + id)
+      .then(function (value) { setSkipped(value === "1"); })
+      .catch(function () {});
+  }, [id]);
 
   const load = useCallback(async function () {
     if (!id) return;
@@ -99,6 +143,27 @@ export default function ContractInfo() {
     }
   }
 
+  // 내 집 정보에 넣기 → 폰 알림(월세 납입일·퇴실·전입신고)도 새 내 집 정보로 다시 예약
+  async function fillHome() {
+    if (filling) return;
+    setFilling(true);
+    try {
+      await api("/api/contracts/" + id + "/residence", "POST");
+      setSkipped(false);
+      AsyncStorage.removeItem(SKIP_KEY + id).catch(function () {});
+      syncAlarms();
+      await load();
+    } catch (e) {
+      Alert.alert("내 집 정보에 넣지 못했어요", e.message);
+    }
+    setFilling(false);
+  }
+
+  function skipHome() {
+    setSkipped(true);
+    AsyncStorage.setItem(SKIP_KEY + id, "1").catch(function () {});
+  }
+
   let body = null;
   if (error !== "") {
     body = <Text style={{ color: color.red }}>{error}</Text>;
@@ -123,7 +188,7 @@ export default function ContractInfo() {
           {overall ? <Text style={{ fontSize: 13, fontWeight: "bold", color: overall.color, marginRight: 8 }}>위험도 {overall.name}</Text> : null}
           <Text style={{ fontSize: 13, fontWeight: "bold", color: color.main }}>{overall ? "보러 가기 ›" : "분석하기 ›"}</Text>
         </TouchableOpacity>
-        <HomeBanner data={data} />
+        <HomeBanner data={data} skipped={skipped} busy={filling} onFill={fillHome} onSkip={skipHome} />
         {data.status === "waiting_input" ? (
           <Text style={{ fontSize: 13, color: color.orange, marginTop: 10 }}>계약일을 읽지 못했어요. 계약서를 한 번 확인해 주세요.</Text>
         ) : null}
