@@ -5,7 +5,7 @@ import { api } from "./api";
 import { homeAlarms } from "./homeEvents";
 
 const PREFIX = "schedule-"; // 예약 이름
-const HOME_PREFIX = "home-"; // 내 집 정보 알림 예약 이름 (퇴실 한 달 전·10일 전, 입실 날 전입신고)
+const HOME_PREFIX = "home-"; // 내 집 정보 알림 예약 이름 (월세 납입일, 퇴실 한 달 전·10일 전, 입실 날 전입신고)
 const CHANNEL = "default"; // 안드 채널
 
 export const typeNames = {
@@ -118,7 +118,7 @@ export async function syncAlarms() {
       await api("/api/schedules/sent", "POST", { ids: newIds });
     }
 
-    // 내 집 정보 알림 (퇴실 한 달 전·10일 전, 입실 날 전입신고 / 그날 오전 9시)
+    // 내 집 정보 알림 (월세 납입일, 퇴실 한 달 전·10일 전, 입실 날 전입신고 / 그날 오전 9시)
     try {
       const home = await api("/api/residences/current");
       const alarms = homeAlarms(home);

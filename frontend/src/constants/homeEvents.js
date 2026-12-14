@@ -1,9 +1,10 @@
-// 내 집 정보로 정해지는 생활 일정: 월세 납입일, 퇴실 한 달 전·10일 전·퇴실일, 입실 날 전입신고
+// 내 집 정보로 정해지는 생활 일정: 월세 납입일, 퇴실 한 달 전·10일 전·퇴실일, 입실 날 전입신고 (퇴실일 말고는 폰 알림도)
 // 생활관리 캘린더(life.js)와 폰 알림(notify.js)에서 같이 씀
 // DB에 따로 저장하지 않고 내 집 정보(/api/residences/current)에서 바로 계산 → 내 집 정보를 고치면 일정도 따라 바뀜
 import { ymd } from "./api";
 
 export const HOME_ALARM_HOUR = 9; // 폰 알림 시각 (그날 오전 9시)
+const RENT_ALARM_MONTHS = 12; // 월세 알림을 미리 예약하는 달 수 (아이폰은 앱당 예약 알림 64개까지라 너무 많이 잡지 않음, 앱을 켤 때마다 다시 예약)
 
 // "2026-03-01" → Date (없거나 모양이 다르면 null)
 function toDay(text) {
@@ -82,19 +83,35 @@ export function homeEventsOn(home, d, events) {
   const inLease = rent && (!rent.start || d >= rent.start) && (!rent.end || d <= rent.end);
   if (inLease && ymd(dayInMonth(d.getFullYear(), d.getMonth(), rent.day)) === key) {
     const won = Number(home.monthly_rent).toLocaleString("ko-KR");
-    list.unshift({ key: "rent-" + key, date: key, kind: "rent", alarm: false, title: "월세 납입 (" + won + "원)", body: "" });
+    list.unshift({ key: "rent-" + key, date: key, kind: "rent", alarm: true, title: "월세 납입 (" + won + "원)", body: "" });
   }
   return list;
 }
 
-// 폰 알림으로 예약할 일정 (alarm: true, 지금보다 뒤인 것만) → [{ id, date: Date, title, body }]
+// 폰 알림으로 예약할 일정 (지금보다 뒤인 것만) → [{ id, date: Date, title, body }]
+// 퇴실 한 달 전·10일 전, 입실 날 전입신고 + 앞으로 12달 치 월세 납입일 (계약 기간 안)
 export function homeAlarms(home) {
-  const now = Date.now();
-  return homeEvents(home)
+  const now = new Date();
+  const list = homeEvents(home)
     .filter(function (e) { return e.alarm; })
     .map(function (e) {
       const day = toDay(e.date);
       return { id: e.key, date: new Date(day.getFullYear(), day.getMonth(), day.getDate(), HOME_ALARM_HOUR), title: e.title, body: e.body };
-    })
-    .filter(function (a) { return a.date.getTime() > now; });
+    });
+
+  const rent = rentDayOf(home);
+  if (rent) {
+    const won = Number(home.monthly_rent).toLocaleString("ko-KR");
+    for (let n = 0; n < RENT_ALARM_MONTHS; n++) {
+      const day = dayInMonth(now.getFullYear(), now.getMonth() + n, rent.day);
+      if ((rent.start && day < rent.start) || (rent.end && day > rent.end)) continue;
+      list.push({
+        id: "rent-" + ymd(day),
+        date: new Date(day.getFullYear(), day.getMonth(), day.getDate(), HOME_ALARM_HOUR),
+        title: "월세 납입일",
+        body: "오늘은 월세 " + won + "원 내는 날이에요.",
+      });
+    }
+  }
+  return list.filter(function (a) { return a.date.getTime() > now.getTime(); });
 }
