@@ -158,7 +158,7 @@ def home():
     return send({
         "message": "자취 생활 관리 서버가 실행 중이에요",
         "api": ["/api/todos", "/api/todos/today", "/api/recycle?dong=가좌동", "/api/recycle/today?dong=가좌동",
-                "/api/schedules", "/api/schedules/alarms", "/api/contracts"],
+                "/api/schedules", "/api/schedules/alarms", "/api/contracts", "/api/faqs"],
     })
 
 
@@ -310,6 +310,21 @@ def get_alarms():
     for row in rows:
         alarms.append({"title": "[" + names[row["type"]] + "] " + row["title"], "body": row["memo"], "date": row["schedule_date"]})
     return send(alarms)
+
+
+# [자주 묻는 질문 (FAQ)]
+@app.route("/api/faqs", methods=["GET"])
+def get_faqs():
+    category = (request.args.get("category") or "").strip()
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        if category and category != "all":
+            c.execute(
+                "SELECT id, category, question, answer, source FROM faqs WHERE category = %s ORDER BY sort_order, id",
+                (category,),
+            )
+        else:
+            c.execute("SELECT id, category, question, answer, source FROM faqs ORDER BY sort_order, id")
+        return send(c.fetchall())
 
 
 # [계약서]
