@@ -509,10 +509,9 @@ def decide_rag_grade(target: dict, opinions: list[dict], articles: list[dict]) -
     adjust_note = ""   # 검토 의견과 확정 등급이 다를 때 그 이유 (설명 생성에 넘김)
 
     if majority == "위험":
-        # RAG 경로는 위험을 확정하지 않음
-        grade = "주의"
+        # 검토 의견이 위험이면 위험으로 정하되, 법령 검색만으로 정한 위험이라 확인 필요를 붙임
+        grade = "위험"
         needs_check = True
-        adjust_note = "검토 의견은 위험이었지만, 법령 검색만으로는 위험으로 확정하지 않고 주의로 정했어요."
     elif majority == "일반":
         grade = "일반" if (not RAG_NORMAL_ONLY_F or target["major_category"] == "F") else "주의"
         if grade == "주의":
