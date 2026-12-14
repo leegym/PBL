@@ -66,12 +66,13 @@ export function homeEvents(home) {
   return list;
 }
 
-// 월세 납입일 (매달, 계약 기간 안): 내 집 정보의 월세 내는 날, 없으면 계약 시작일과 같은 날 / 월세가 0원(전세)이면 없음
+// 월세 납입일 (매달, 계약 기간 안): 내 집 정보의 월세 내는 날(DB rent_pay_day, 비어 있으면 서버가 계약서의 월세_지불일로 채워 줌)
+// 월세 내는 날을 모르거나 월세가 0원(전세)이면 없음
 export function rentDayOf(home) {
   if (!home || !(Number(home.monthly_rent) > 0)) return null;
-  const start = toDay(home.lease_start);
-  const day = Number(home.rent_pay_day) || (start ? start.getDate() : null);
-  return day ? { day: day, start: start, end: toDay(home.lease_end) } : null;
+  const day = Number(home.rent_pay_day);
+  if (!(day >= 1 && day <= 31)) return null;
+  return { day: day, start: toDay(home.lease_start), end: toDay(home.lease_end) };
 }
 
 // 그날(Date)의 내 집 일정 목록 (캘린더용, 월세 납입 포함)

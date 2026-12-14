@@ -30,6 +30,7 @@ from flask import Flask, request, Response, send_file
 import analysis_runner  # 계약서 특약 위험 분석 (진철 님 contract_analysis_final 연결, 분석하기에서 씀)
 import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
 import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
+import price_runner  # 시세 분석 (루트 preAnalyze_최종 연결)
 
 # DB 연결 (.env 값이 바뀌어 서버가 자동 재시작될 때도 새 값을 덮어쓰도록 override=True)
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=True)
@@ -1029,12 +1030,19 @@ def get_contract_parsed(contract_id):
 def current_residence():
     with conn.cursor(cursor_factory=RealDictCursor) as c:
         c.execute(
-            "SELECT r.*, c.file_name AS contract_file_name FROM residences r "
-            "LEFT JOIN contracts c ON c.id = r.contract_id "
+            "SELECT r.*, c.file_name AS contract_file_name, c.structured_text->>'월세_지불일' AS contract_pay_day "
+            "FROM residences r LEFT JOIN contracts c ON c.id = r.contract_id "
             "WHERE r.user_id = %s AND r.is_current ORDER BY r.id DESC LIMIT 1",
             (get_user_id(),),
         )
-        return c.fetchone()
+        home = c.fetchone()
+    if home is None:
+        return None
+    # 월세 내는 날이 비어 있으면 연결된 계약서에서 읽은 월세_지불일(예: "매월 25일")로 채움 (예전에 읽은 계약서용)
+    pay_text = home.pop("contract_pay_day")
+    if home["rent_pay_day"] is None:
+        home["rent_pay_day"] = parse_runner.pay_day_of(pay_text)
+    return home
 
 
 @app.route("/api/residences/current", methods=["GET"])
@@ -1121,6 +1129,31 @@ def save_current_residence():
                       + ", ".join(["%s"] * len(names)) + ", true)",
                       [get_user_id()] + [values[name] for name in names])
     return send(current_residence())
+
+
+# [시세 분석] 앱에서 받은 조건(보증금·월세 만 원 등)으로 채희 님 preAnalyze_최종 실행 → 나온 JSON 그대로 보냄
+@app.route("/api/price-analysis/regions", methods=["GET"])
+def get_price_regions():
+    try:
+        return send({"regions": price_runner.regions()})
+    except Exception as e:
+        traceback.print_exc()
+        return send({"error": "분석할 수 있는 동 목록을 못 불러왔어요: " + str(e)}, 500)
+
+
+@app.route("/api/price-analysis", methods=["POST"])
+def run_price_analysis():
+    try:
+        values = price_runner.read_input(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return send({"error": str(e)}, 400)
+    try:
+        return send(price_runner.analyze(values))
+    except ValueError as e:  # 그 동의 시세 통계가 없을 때
+        return send({"error": str(e)}, 404)
+    except Exception as e:
+        traceback.print_exc()
+        return send({"error": "시세 분석 실패: " + str(e)}, 500)
 
 
 # 분석 결과
