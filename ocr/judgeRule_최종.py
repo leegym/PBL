@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import operator
 import re
@@ -7,6 +8,12 @@ from pathlib import Path
 from google import genai
 from concurrent.futures import ThreadPoolExecutor
 from dotenv import load_dotenv
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from rag_search import print_usage
 import psycopg2
 from psycopg2.extras import Json, execute_values
@@ -20,8 +27,8 @@ client = genai.Client(api_key=GOOGLE_API_KEY)
 
 SLOT_MODEL = "gemini-3.8-flash"   # 특약 양식 값 추출 모델
 
-# 규칙표: 이 파일과 같은 폴더(src)의 rules.json (실행 위치와 상관없이 찾음)
-RULES_PATH = Path(__file__).resolve().parent / "rules.json"
+# 규칙표: 같은 폴더에 rules.json이 있으면 쓰고, 없으면 프로젝트 루트의 rules.json 사용
+RULES_PATH = _HERE / "rules.json" if (_HERE / "rules.json").exists() else _ROOT / "rules.json"
 
 with open(RULES_PATH, "r", encoding="utf-8") as f:
     RULES = json.load(f)

@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from judgeRules import judge_clause
+from ocr.judgeRule_최종 import judge_clause
 from explainer import analyze_clauses, print_results, load_json
 from rag_search import reset_usage_cost, get_usage_cost
 

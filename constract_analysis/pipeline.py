@@ -1,7 +1,12 @@
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from judgeRules import judge_clause
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from ocr.judgeRule_최종 import judge_clause
 from explainer import analyze_clauses, print_results, load_json
 from rag_search import reset_usage_cost, get_usage_cost
 
