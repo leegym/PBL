@@ -2,12 +2,13 @@ import os
 import re
 import json
 
+from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 from pydantic import BaseModel, Field, ValidationError
 from rag_search import rag_search, generate_legal_queries, print_usage, get_articles
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # Gemini 설정
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")

@@ -1,9 +1,6 @@
-# 계약서 AI 위험 분석 실행 (life_server ↔ 진철 님 분석 코드 연결)
-# 분석 코드 위치: 프로젝트 루트의 contract_analysis_final/src (함수만 빌려 씀, 파일은 안 고침)
-# 흐름: contracts.structured_text의 '특약사항'(계약서 읽기 parse_runner가 채움)
-#       → 규칙표 판정 → RAG·설명 생성(pipeline.run) → contract_findings 저장 → 종합 위험도
-# ※ 팀원 코드는 분석 실패 특약을 Z·unknown·error로, 참고 판례를 등급과 상관없이 저장하는데
-#   지금 공유 DB 제약이 그 값을 막아서, 저장할 때만 DB에 맞게 바꿈 (DB 스키마·팀원 파일은 그대로)
+# 계약서 특약 위험 분석 실행 (contract_analysis_final/src 연동)
+# 흐름: contracts.structured_text 특약사항 → 규칙표 판정 → RAG·설명 생성(pipeline.run) → contract_findings 저장
+# DB CHECK 제약과 호환되도록 분석 실패 행 및 판례 참조 필드를 저장 전 정규화함
 import importlib
 import importlib.util
 import os
@@ -15,7 +12,7 @@ from psycopg2.extras import Json, execute_values
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(ROOT_DIR, "contract_analysis_final", "src")
 
-# 분석에 꼭 필요한 .env 값 (life_server/.env)
+# 필수 환경변수 (.env)
 REQUIRED_ENV = ["GOOGLE_API_KEY", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD"]
 # 꼭 필요한 파이썬 패키지 (불러오는 이름: 설치하는 이름)
 REQUIRED_PACKAGES = {"google.genai": "google-genai", "psycopg": "psycopg[binary]", "pydantic": "pydantic"}
@@ -38,7 +35,7 @@ def setup_problem():
     env = [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
     packages = [pkg for module, pkg in REQUIRED_PACKAGES.items() if not installed(module)]
     if env:
-        return "계약서 분석 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(env) + " 값을 넣어 주세요"
+        return "계약서 분석 설정이 아직 안 돼 있어요. .env에 " + ", ".join(env) + " 값을 넣어 주세요"
     if packages:
         return "계약서 분석에 필요한 프로그램이 없어요. pip install " + " ".join(packages) + " 를 실행해 주세요"
     if not os.path.isdir(SRC_DIR):
@@ -81,7 +78,7 @@ def fit_row(row):
     return row
 
 
-# contract_findings 저장 (팀원 pipeline.save_results와 같은 순서·SQL, 값만 DB 제약에 맞춤, 커밋은 부르는 쪽에서)
+# contract_findings 저장 (DB 제약에 맞춰 정규화 후 한 트랜잭션으로 처리, 커밋은 호출부에서 수행)
 def save(conn, contract_id, targets, rule_results, analyses):
     pipeline, judge = modules()
 
@@ -117,8 +114,8 @@ def overall_of(conn, contract_id):
     return "normal"
 
 
-# 계약서 하나 분석 → contract_findings 저장 (커밋은 부르는 쪽에서), 반환: (종합 위험도, 특약 수)
-# conn: psycopg2 연결 (팀원 함수가 기본 cursor로 row[0]을 읽으므로 RealDictCursor 연결은 안 됨)
+# 계약서 특약 분석 실행 → contract_findings 저장 (커밋은 호출부에서 수행), 반환: (종합 위험도, 특약 수)
+# conn: 기본 cursor(tuple 반환)를 사용하는 psycopg2 연결
 def analyze(conn, contract_id):
     pipeline, judge = modules()
 

@@ -11,7 +11,7 @@ from rag_search import print_usage
 import psycopg2
 from psycopg2.extras import Json, execute_values
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -244,7 +244,7 @@ def judge_clause(target_id: str, clause_text: str) -> dict | None:
     }
 
 
-#~~~~~~~~~~DB 저장하는 부분~~~~~~~~~~~~~~
+# DB 저장 (contract_findings)
 LEVEL_MAP = {
     "위험": "risk",
     "주의": "caution",

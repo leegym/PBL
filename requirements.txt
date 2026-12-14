@@ -1,0 +1,16 @@
+# Python 백엔드 (life_server, OCR, 특약 위험 분석, 시세 분석) 필수 패키지
+flask>=3.1.0
+python-dotenv>=1.0.0
+psycopg2-binary>=2.9.10
+psycopg[binary]>=3.2.0
+requests>=2.32.0
+pymupdf>=1.25.0
+pillow>=11.0.0
+openai>=2.0.0
+google-genai>=1.0.0
+pydantic>=2.10.0
+
+# 데이터 수집·적재 스크립트 실행 시에만 사용 (선택)
+# beautifulsoup4>=4.12.0
+# pandas>=2.2.0
+# playwright>=1.49.0

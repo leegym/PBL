@@ -10,7 +10,7 @@ from psycopg2.extras import RealDictCursor
 import server  # .env 읽기, DB 연결, 저장소 함수 재사용
 
 if not server.USE_STORAGE:
-    print("life_server/.env에 SUPABASE_URL, SUPABASE_SECRET_KEY를 먼저 넣어주세요")
+    print(".env에 SUPABASE_URL, SUPABASE_SECRET_KEY를 먼저 넣어 주세요")
     raise SystemExit(1)
 
 # 1) 버킷 확인·생성

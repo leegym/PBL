@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import TimeField from "../components/TimeField";
 import { BottomBar, Header, Text, TextInput } from "../components/ui";
 import { api, shortTime } from "../constants/api";
+import { syncAlarms } from "../constants/notify";
 import { ls as s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
 
@@ -108,6 +109,7 @@ export default function RoutineScreen() {
       setMonthDays("");
       setRemindTime("");
       load();
+      syncAlarms(); // 루틴 알림 폰 예약
     } catch (e) {
       Alert.alert("추가 실패", e.message);
     }
@@ -125,6 +127,7 @@ export default function RoutineScreen() {
           try {
             await api("/api/todos/" + item.id, "DELETE");
             load();
+            syncAlarms(); // 루틴 알림 예약 취소
           } catch (e) {
             Alert.alert("삭제 실패", e.message);
           }

@@ -9,8 +9,10 @@ from google.genai import types
 from dotenv import load_dotenv
 
 
-load_dotenv()
-client = genai.Client(api_key= os.getenv("GEMINI_API_KEY"))
+from pathlib import Path
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
+client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
 
 # # 임베딩 생성 함수
 def get_embedding(text: str):
@@ -48,11 +50,11 @@ law_type = law.split()[1].split(".")[0]
 # DB 연결
 try:
     conn = psycopg2.connect(
-        host=os.getenv("host"),
-        port = os.getenv("port"),
-        database= os.getenv("database"),
-        user=os.getenv("user"),
-        password= os.getenv("password")
+        host=os.getenv("DB_HOST"),
+        port=os.getenv("DB_PORT", "5432"),
+        database=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
     )
     cursor = conn.cursor()
     print("연결됨")

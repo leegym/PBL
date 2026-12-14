@@ -29,15 +29,8 @@ Notifications.setNotificationHandler({
 });
 
 // 알림 허용
+// 안드 13+는 알림 채널이 하나라도 있어야 권한 팝업이 뜸 → 채널을 먼저 만들고 권한 요청
 async function allowed() {
-  let perm = await Notifications.getPermissionsAsync();
-  if (!perm.granted) {
-    perm = await Notifications.requestPermissionsAsync();
-  }
-  if (!perm.granted) {
-    return false;
-  }
-
   if (Platform.OS === "android") {
     try {
       await Notifications.setNotificationChannelAsync(CHANNEL, {
@@ -52,7 +45,43 @@ async function allowed() {
     }
   }
 
-  return true;
+  let perm = await Notifications.getPermissionsAsync();
+  if (!perm.granted) {
+    perm = await Notifications.requestPermissionsAsync();
+  }
+  return !!perm.granted;
+}
+
+// "09:00" / "09:00:00" → { hour, minute } (없거나 모양이 다르면 null)
+function toHourMinute(text) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(text || "").trim());
+  if (!match) return null;
+  return { hour: Number(match[1]), minute: Number(match[2]) };
+}
+
+const ROUTINE_PREFIX = "routine-"; // 루틴 알림 예약 이름
+
+// 루틴(todos.remind_time) 알림 예약: 반복 설정과 상관없이 다음에 오는 그 시각에 한 번
+async function scheduleRoutines() {
+  const todos = await api("/api/todos");
+  if (!Array.isArray(todos)) return;
+
+  for (let i = 0; i < todos.length; i++) {
+    const item = todos[i];
+    if (item.is_active === false) continue; // 꺼진 루틴은 알림 안 함
+    const hm = toHourMinute(item.remind_time);
+    if (!hm) continue;
+
+    const next = new Date();
+    next.setHours(hm.hour, hm.minute, 0, 0);
+    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1); // 오늘 지났으면 내일
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: ROUTINE_PREFIX + item.id,
+      content: { title: "[루틴] " + item.title, body: "루틴 할 시간이에요" },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: next, channelId: CHANNEL },
+    });
+  }
 }
 
 // 시각 해석
@@ -79,7 +108,8 @@ export async function syncAlarms() {
     // 옛 예약 취소
     const old = await Notifications.getAllScheduledNotificationsAsync();
     for (let i = 0; i < old.length; i++) {
-      if (old[i].identifier.startsWith(PREFIX) || old[i].identifier.startsWith(HOME_PREFIX)) {
+      const id = old[i].identifier;
+      if (id.startsWith(PREFIX) || id.startsWith(HOME_PREFIX) || id.startsWith(ROUTINE_PREFIX)) {
         await Notifications.cancelScheduledNotificationAsync(old[i].identifier);
       }
     }
@@ -135,6 +165,13 @@ export async function syncAlarms() {
       }
     } catch (e) {
       console.log("내 집 알림 예약 실패:", e.message);
+    }
+
+    // 루틴 알림 (매일·요일마다·매월·한 번)
+    try {
+      await scheduleRoutines();
+    } catch (e) {
+      console.log("루틴 알림 예약 실패:", e.message);
     }
   } catch (e) {
     console.log("알림 예약 실패:", e.message);

@@ -27,13 +27,14 @@ from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
 from flask import Flask, request, Response, send_file
 
-import analysis_runner  # 계약서 특약 위험 분석 (진철 님 contract_analysis_final 연결, 분석하기에서 씀)
-import compare_runner  # 등기부·계약서 교차 비교 (루트 OCRcomparison_최종 연결)
-import parse_runner  # 계약서 읽기(OCR·파싱) + 내 집 정보 채우기
-import price_runner  # 시세 분석 (루트 preAnalyze_최종 연결)
+import analysis_runner  # 계약서 특약 위험 분석
+import compare_runner   # 등기부·계약서 교차 비교
+import parse_runner     # 계약서 OCR 파싱 및 내 집 정보 매핑
+import price_runner     # 전월세 실거래가 기반 시세 분석
 
-# DB 연결 (.env 값이 바뀌어 서버가 자동 재시작될 때도 새 값을 덮어쓰도록 override=True)
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=True)
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_PATH = os.path.join(ROOT_DIR, ".env")
+load_dotenv(ENV_PATH, override=True)
 conn = psycopg2.connect(os.getenv("DATABASE_URL"), options="-c timezone=Asia/Seoul")
 conn.autocommit = True
 cur = conn.cursor(cursor_factory=RealDictCursor)  # dict 결과
@@ -582,7 +583,7 @@ REGISTRY_OCR_REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_HOST", "DB_NAME", "DB_USER",
 
 
 def missing_registry_ocr_env():
-    load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+    load_dotenv(ENV_PATH, override=True)
     return [name for name in REGISTRY_OCR_REQUIRED_ENV if not (os.getenv(name) or "").strip()]
 
 
@@ -612,10 +613,6 @@ def run_contract_ocr(contract_id, pdf_full_path, file_name):
         print("[계약서 사전 OCR 시작] ID:", contract_id, file_name)
         ocr_mod = parse_runner.ocr_module()
         raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
-        # with PARSE_SLOTS:
-        #     with OCR_LOCK:
-        #         masked_images = [ocr_mod.mask_and_hash_image(img, "contract") for img in raw_images]
-        # markdown = ocr_mod.parse_to_markdown_from_images(masked_images)
         markdown = ocr_mod.parse_to_markdown_from_images(raw_images)
         data = ocr_mod.solar_organize(markdown, doc_type="contract")
         columns = parse_runner.contract_columns(data)
@@ -671,9 +668,6 @@ def run_registry_ocr(registry_id, pdf_full_path, file_name):
         print("[등기부 OCR 시작] ID:", registry_id, file_name)
         ocr_mod = parse_runner.ocr_module()
         raw_images = ocr_mod.prepare_images(pdf_full_path, temp_dir)
-        # with PARSE_SLOTS:
-        #     with OCR_LOCK:
-        #         masked_images = [ocr_mod.mask_and_hash_image(img, "registry") for img in raw_images]
         markdown_content = ocr_mod.parse_to_markdown_from_images(raw_images)
         data = ocr_mod.solar_organize(markdown_content, doc_type="registry")
 
@@ -830,18 +824,11 @@ def get_contract(contract_id):
 
 
 # [계약서 분석]
-# "분석하기" = 계약서 읽기(OCR·파싱) → 특약 위험 분석 (run_analysis)
-#   1) 앱에서 "분석하기" → status를 'processing'(분석 중)으로 바꾸고, 이 서버가 뒤에서 분석 시작
-#   2) 읽기: 채희 님 OCR 코드(루트 OCRfinally_최종.py)로 읽음 → contracts에 보증금·월세·기간·특약사항 등 저장
-#      마이페이지 '내 집 정보'(residences)는 자동으로 안 채움 → 읽은 결과 화면에서 사용자가 "넣기"를 누르면 채움 (/residence)
-#      계약서를 올릴 때 사전 OCR(run_contract_ocr)로 미리 읽어 뒀으면 그 결과를 씀 (돌고 있으면 끝날 때까지 기다림)
-#   3) 위험 분석: analysis_runner가 진철 님 코드(contract_analysis_final)로 특약사항 분석 → contract_findings 저장
-#   4) 끝나면 status는 'completed'(계약일 못 읽으면 'waiting_input'), contracts.overall_level에 종합 위험도
-#      실패하면 status='failed' (이유는 서버 창에 출력)
-#   5) 앱은 /parsed로 읽은 내용을, /analysis로 위험 분석 결과를, /api/residences/current로 내 집 정보를 보여줌
-#   ※ 읽기만 하고 위험 분석은 안 한 계약서(예전에 읽은 계약서, overall_level 없음)도 "분석하기"로 위험 분석만 함
-#   ※ 분석 중에 서버를 끄거나 .py 파일이 바뀌어 자동 재시작되면 그 계약서는 '분석 중'으로 멈춤
-# run_parse(읽기만)는 지금 분석하기에서는 안 씀
+# 분석하기 실행 순서: 계약서 OCR 파싱 → 특약 위험 분석 (run_analysis)
+# 1) 상태가 pending/failed이면 백그라운드 스레드에서 OCR 파싱 후 특약 위험 분석 실행
+# 2) 사전 OCR(run_contract_ocr)이 이미 완료되었거나 진행 중이면 해당 결과를 재사용
+# 3) 특약 위험 분석 결과는 contract_findings에 저장하고 종합 등급은 contracts.overall_level에 반영
+# 4) 내 집 정보(residences)는 읽은 결과 화면에서 사용자가 반영할 때 저장 (/residence)
 
 PARSE_SLOTS = threading.Semaphore(1)  # 동시에 읽는 계약서 수 (easyocr가 무거워서 1개씩)
 ANALYSIS_SLOTS = threading.Semaphore(2)  # 동시에 위험 분석하는 계약서 수
@@ -892,8 +879,7 @@ def parse_contract(contract):
     return status
 
 
-# 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
-# 뒤에서 계약서 읽기 (요청 처리와 별도 스레드, DB 연결도 따로)
+# 백그라운드 계약서 파싱 (별도 스레드·DB 연결 사용)
 def run_parse(contract):
     contract_id = contract["id"]
     # 이미 사전 OCR이 돌고 있으면 끝날 때까지 기다려서 결과 재사용
@@ -917,9 +903,6 @@ def run_parse(contract):
                 temp_dir = tempfile.mkdtemp(prefix="parse_")
                 ocr_mod = parse_runner.ocr_module()
                 raw_images = ocr_mod.prepare_images(full_path(contract), temp_dir)
-                # with PARSE_SLOTS:
-                #     with OCR_LOCK:
-                #         masked_images = [ocr_mod.mask_and_hash_image(img, "contract") for img in raw_images]
                 markdown = ocr_mod.parse_to_markdown_from_images(raw_images)
                 data = ocr_mod.solar_organize(markdown, doc_type="contract")
             with db, db.cursor(cursor_factory=RealDictCursor) as c:  # 한 번에 저장 (중간에 실패하면 전부 취소)
@@ -1020,7 +1003,7 @@ def get_contract_parsed(contract_id):
         "lease_start": contract["lease_start"],
         "lease_end": contract["lease_end"],
         "property_address": contract["property_address"],
-        "details": contract["structured_text"] or {},  # 채희 님 코드가 뽑은 항목 전체 (계약구분, 면적, 특약사항 …)
+        "details": contract["structured_text"] or {},
         "residence": home,
         "other_home": current is not None and current["contract_id"] != contract_id,
         # 계약서에서 못 읽은 내 집 정보 항목 (예: "월세를 읽지 못해서", 다 읽었으면 None)
@@ -1155,7 +1138,7 @@ def save_current_residence():
     return send(current_residence())
 
 
-# [시세 분석] 앱에서 받은 조건(보증금·월세 만 원 등)으로 채희 님 preAnalyze_최종 실행 → 나온 JSON 그대로 보냄
+# [시세 분석] 보증금·월세·면적 조건으로 지역 실거래가 통계 대비 주거비 분석
 @app.route("/api/price-analysis/regions", methods=["GET"])
 def get_price_regions():
     try:

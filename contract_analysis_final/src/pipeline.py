@@ -2,9 +2,13 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import psycopg2
+from dotenv import load_dotenv
 from psycopg2.extras import Json, execute_values
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 from judge_rule_final import (
     judge_clause, select_contract_id_from_db, fetch_special_terms_from_db, save_rule_results_to_db, _parse_target_id,
@@ -15,7 +19,7 @@ from rag_search import reset_usage_cost, get_usage_cost
 
 JUDGE_WORKERS = 5   # 규칙표 판정(양식 값 추출 LLM)을 동시에 돌릴 특약 수
 
-# DB 접속 (.env의 DB_*, 팀원 저장 함수와 같은 psycopg2 연결을 씀)
+# DB 접속 (.env의 DB_*)
 DB_CONFIG = {
     "host": os.getenv("DB_HOST"),
     "port": os.getenv("DB_PORT", "5432"),
@@ -25,9 +29,7 @@ DB_CONFIG = {
 }
 
 
-# =====================================================================
 # 1. 규칙표 판정: 특약마다 judge_clause → 판정 결과(RuleResult) 목록
-# =====================================================================
 
 # 판정에 실패하면(None, Gemini 503 같은 일시 오류) RETRY_WAIT초 쉬고 한 번만 다시 시도
 def judge_with_retry(target: dict) -> dict | None:
@@ -83,9 +85,7 @@ def fill_rag_fields(targets: list[dict], rule_results: list[dict]) -> list[dict]
     return filled
 
 
-# =====================================================================
-# 2. 전체 실행: 규칙표 판정 → explainer(규칙표 결과 그대로 또는 RAG) → 설명
-# =====================================================================
+# 2. 전체 실행: 규칙표 판정 → explainer(규칙표 또는 RAG) → 설명 생성
 
 # → (판정 결과 목록, 특약별 분석 결과 목록)
 def run(targets: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -96,9 +96,7 @@ def run(targets: list[dict]) -> tuple[list[dict], list[dict]]:
     return rule_results, analyze_clauses(targets, rule_results)
 
 
-# =====================================================================
-# 3. DB 저장: 규칙표 경로는 팀원 save_rule_results_to_db, RAG 경로·판정 실패 특약은 여기서
-# =====================================================================
+# 3. DB 저장: 규칙표 경로(save_rule_results_to_db) 및 RAG·실패 경로 통합 저장
 
 FAILED_TITLE = "분석하지 못한 특약"
 
@@ -111,8 +109,7 @@ INSERT_SQL = """
 """
 
 
-# 팀원 저장 함수에 넘길 목록: 특약 순서 그대로, 판정 실패 특약은 grade = None 자리표시
-# (팀원 함수는 grade가 없는 항목을 건너뛰지만 순번은 세므로, order_no = 특약 순번으로 양쪽이 맞음)
+# 규칙표 저장 함수에 넘길 목록 (순번 유지를 위해 판정 실패 특약은 grade=None으로 포함)
 def rule_list_for_save(targets: list[dict], rule_results: list[dict]) -> list[dict]:
     rule_by_id = {r["target_id"]: r for r in rule_results}
     return [rule_by_id.get(t["target_id"]) or {"target_id": t["target_id"], "grade": None} for t in targets]
@@ -129,7 +126,7 @@ def build_rows(contract_id: int, targets: list[dict], rule_results: list[dict], 
         tid = t["target_id"]
         a = analysis_by_id[tid]
 
-        if a["path"] == "rule":   # 규칙표 경로는 팀원 함수가 저장
+        if a["path"] == "rule":   # 규칙표 경로는 별도 저장
             continue
 
         clause_no, unit_index = _parse_target_id(tid, order_no)
@@ -147,13 +144,13 @@ def build_rows(contract_id: int, targets: list[dict], rule_results: list[dict], 
             })
         else:
             r = rule_by_id[tid]
-            major = r["major_category"] if r["major_category"] in ("A", "B", "C", "D", "E", "F") else "F"   # 팀원 저장과 같은 대체값
+            major = r["major_category"] if r["major_category"] in ("A", "B", "C", "D", "E", "F") else "F"
             sub_type = r["sub_type"] or "기타"
             level = LEVEL_MAP[a["grade"]]
 
             row.update({
                 "category_major": major, "category_minor": sub_type, "level": level, "decided_by": "llm_adjust",
-                "review_priority": level == "caution" and major in ("A", "B", "E"),   # 팀원 저장과 같은 기준
+                "review_priority": level == "caution" and major in ("A", "B", "E"),
                 "precedent_dispute": level == "caution" and bool(a["cases"]),
                 "title": a["headline"] or f"{sub_type} 특약 검토",
                 "body": a["explanation"],
@@ -176,9 +173,9 @@ COLUMNS = ["contract_id", "clause_no", "unit_index", "category_major", "category
 JSON_COLUMNS = {"evidence", "case_refs", "extracted"}
 
 
-# 규칙표 행에 검사·검증을 통과한 LLM 보충을 덮어씀 (팀원 함수가 넣은 직후, 같은 트랜잭션에서)
-# title ← 요약(headline), fix_suggestion ← 팁(tip), evidence의 각 조문에 근거 설명(point) 추가
-# 보충이 비어 있는 칸은 팀원 함수가 넣은 값을 그대로 둠 (COALESCE)
+# 규칙표 판정 행에 검증을 통과한 LLM 보충(요약·팁·근거 설명)을 같은 트랜잭션에서 반영
+# title ← 요약(headline), fix_suggestion ← 팁(tip), evidence 각 조문에 근거 설명(point) 추가
+# 보충이 비어 있는 항목은 기존 값을 유지 (COALESCE)
 UPDATE_RULE_SQL = """
     UPDATE contract_findings
     SET title = COALESCE(%s, title), fix_suggestion = COALESCE(%s, fix_suggestion), evidence = COALESCE(%s, evidence)
@@ -215,7 +212,7 @@ def rule_note_updates(targets: list[dict], rule_results: list[dict], analyses: l
     return updates
 
 
-# 규칙표 행(팀원 함수: 그 계약의 기존 결과를 지우고 넣음 → 규칙표 보충 덮어쓰기)과 RAG·실패 행을 한 트랜잭션으로 저장
+# 규칙표 행과 RAG·실패 행을 한 트랜잭션으로 저장
 # run = False면 넣어 본 뒤 되돌림 (DB 제약에 걸리는지까지 확인하는 미리보기)
 def save_results(conn, contract_id: int, targets: list[dict], rule_results: list[dict], analyses: list[dict],
                  run: bool):
@@ -250,7 +247,7 @@ def save_results(conn, contract_id: int, targets: list[dict], rule_results: list
             for u in updates:
                 cur.execute(UPDATE_RULE_SQL, (u["title"], u["fix_suggestion"], Json(u["evidence"]) if u["evidence"] else None,
                                               contract_id, u["clause_no"], u["unit_index"]))
-                updated += cur.rowcount   # 근거 조문이 없어 팀원 함수가 건너뛴 특약은 0
+                updated += cur.rowcount   # 근거 조문이 없어 건너뛴 특약은 0
 
             if values:
                 execute_values(cur, INSERT_SQL, values)

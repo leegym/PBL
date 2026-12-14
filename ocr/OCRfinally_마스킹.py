@@ -11,25 +11,20 @@ from dotenv import load_dotenv
 import fitz
 from openai import OpenAI
 
-# ==========================================
 # 1. 환경 설정 및 초기화
-# ==========================================
-for env_path in ["board_server/.env", "life_server/.env", ".env"]:
-    if os.path.exists(env_path):
-        load_dotenv(env_path)
-        print(f"로드된 설정 파일: {env_path}")
-        break
+ROOT_ENV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+load_dotenv(ROOT_ENV, override=True)
 
 API_KEY = os.getenv("UPSTAGE_API_KEY")
 
-DB_HOST = os.getenv("DB_HOST", "aws-1-ap-south-1.pooler.supabase.com")
+DB_HOST = os.getenv("DB_HOST")
 DB_PORT = int(os.getenv("DB_PORT", 5432))
 DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_USER = os.getenv("DB_USER", "postgres.xfeqkajapauraxqouycf")
+DB_USER = os.getenv("DB_USER")
 DB_PASSWORD = os.getenv("DB_PASSWORD")
 
 if not DB_PASSWORD or not API_KEY:
-    raise ValueError("❌ .env 파일에 DB_PASSWORD 또는 UPSTAGE_API_KEY가 누락되었습니다.")
+    raise ValueError(".env 파일에 DB_PASSWORD 또는 UPSTAGE_API_KEY가 누락되었습니다.")
 
 client = OpenAI(api_key=API_KEY, base_url="https://api.upstage.ai/v1")
 
@@ -46,9 +41,7 @@ def get_db_connection():
     )
 
 
-# ==========================================
 # 2. 추출 스키마 (DB 명세서 반영)
-# ==========================================
 CONTRACT_SCHEMA = {
     "type": "json_schema",
     "json_schema": {
@@ -289,9 +282,7 @@ REGISTRY_SCHEMA = {
 }
 
 
-# ==========================================
 # 3. 데이터 파싱 유틸리티
-# ==========================================
 def parse_krw(money_str: str | None) -> int | None:
     if not money_str:
         return None
@@ -359,9 +350,7 @@ def parse_lease_dates(period_str: str | None) -> tuple[str | None, str | None]:
     return start_date, end_date
 
 
-# ==========================================
 # 4. 이미지 준비 및 Upstage Document Parse
-# ==========================================
 def prepare_images(file_path: str, temp_dir: str) -> list[str]:
     ext = os.path.splitext(file_path)[1].lower()
     image_paths = []
@@ -506,11 +495,11 @@ def save_contract_to_db(
             ))
             contract_id = cur.fetchone()[0]
         conn.commit()
-        print(f"✅ [contracts 저장 완료] ID: {contract_id}")
+        print(f"[contracts 저장 완료] ID: {contract_id}")
         return contract_id
     except Exception as e:
         conn.rollback()
-        print(f"❌ [contracts 저장 실패] {e}")
+        print(f"[contracts 저장 실패] {e}")
         raise
     finally:
         conn.close()
@@ -569,11 +558,11 @@ def save_registry_to_db(
             ))
             registry_id = cur.fetchone()[0]
         conn.commit()
-        print(f"✅ [registries 저장 완료] ID: {registry_id} / 소유자: {owner_name_str} / 근저당합계: {mortgage_total:,}원")
+        print(f"[registries 저장 완료] ID: {registry_id} / 소유자: {owner_name_str} / 근저당합계: {mortgage_total:,}원")
         return registry_id
     except Exception as e:
         conn.rollback()
-        print(f"❌ [registries 저장 실패] {e}")
+        print(f"[registries 저장 실패] {e}")
         raise
     finally:
         conn.close()

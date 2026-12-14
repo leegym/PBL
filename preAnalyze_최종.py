@@ -76,14 +76,14 @@ def build_database_url(database_url: str | None = None) -> str:
 
 def _connect_pg(database_url: str):
     try:
-        import psycopg  # type: ignore
+        import psycopg
 
         return psycopg.connect(database_url)
     except ImportError:
         pass
 
     try:
-        import psycopg2  # type: ignore
+        import psycopg2
 
         return psycopg2.connect(database_url)
     except ImportError as exc:

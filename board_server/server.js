@@ -7,7 +7,7 @@ const https = require('https');
 const http = require('http');
 const zlib = require('zlib');
 const path = require('path');
-require('dotenv').config();
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const app = express();
 
@@ -213,7 +213,7 @@ const formatUser = (row) => ({
 });
 
 
-// ================= 회원 API =================
+// [회원 API]
 
 // 회원가입
 app.post('/api/auth/signup', async (req, res) => {
@@ -376,7 +376,7 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 
-// ================= 게시판 API =================
+// [게시판 API]
 
 // 게시글 목록
 app.get('/api/posts', async (req, res) => {
@@ -762,7 +762,7 @@ app.delete('/api/posts/:id', async (req, res) => {
 });
 
 
-// ================= 매물 & 리뷰 API =================
+// [매물 & 리뷰 API]
 
 // 매물 목록 조회
 app.get('/api/listings', async (req, res) => {

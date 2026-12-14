@@ -1,9 +1,6 @@
-# 계약서 읽기(파싱) 실행 (life_server ↔ 채희 님 OCR 코드 연결)
-# 채희 님 코드: 프로젝트 루트의 ocr/OCRfinally_마스킹.py (함수만 빌려 씀, 파일은 안 고침)
-# 흐름: PDF → 페이지 그림 → (가리기: OCR 코드에 mask_and_hash_image가 있을 때만, 지금은 꺼 둠)
-#       → Upstage Document Parse로 글자 읽기 → Solar로 항목 뽑기
-#       → contracts에 저장
-# 마이페이지 '내 집 정보'(residences)는 자동으로 안 채움: 계약서 읽은 결과 화면에서 "넣기"를 누르면 fill_home으로 채움
+# 계약서 OCR 파싱 및 DB 저장 (ocr/OCRfinally_마스킹.py 연동)
+# 흐름: 문서 → 페이지 이미지 → Upstage Document Parse → Solar 구조화 → contracts 저장
+# 내 집 정보(residences)는 계약서 읽은 결과 화면에서 사용자가 반영할 때 fill_home으로 저장
 import importlib.util
 import os
 import re
@@ -17,7 +14,7 @@ from psycopg2.extras import Json
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OCR_FILE = os.path.join(ROOT_DIR, "ocr/OCRfinally_마스킹.py")
 
-# 꼭 필요한 .env 값 (life_server/.env) — 채희 님 코드가 불러올 때 확인함
+# 필수 환경변수 (.env)
 REQUIRED_ENV = ["UPSTAGE_API_KEY", "DB_PASSWORD"]
 # 꼭 필요한 파이썬 패키지 (불러오는 이름: 설치하는 이름)
 REQUIRED_PACKAGES = {"fitz": "pymupdf", "requests": "requests", "openai": "openai"}
@@ -33,7 +30,7 @@ def setup_problem():
     env = [name for name in REQUIRED_ENV if not (os.getenv(name) or "").strip()]
     packages = [pkg for module, pkg in REQUIRED_PACKAGES.items() if importlib.util.find_spec(module) is None]
     if env:
-        return "계약서 읽기 설정이 아직 안 돼 있어요. life_server/.env에 " + ", ".join(env) + " 값을 넣어 주세요"
+        return "계약서 읽기 설정이 아직 안 돼 있어요. .env에 " + ", ".join(env) + " 값을 넣어 주세요"
     if packages:
         return "계약서 읽기에 필요한 프로그램이 없어요. pip install " + " ".join(packages) + " 를 실행해 주세요"
     if not os.path.exists(OCR_FILE):
@@ -41,7 +38,7 @@ def setup_problem():
     return ""
 
 
-# 채희 님 코드 불러오기 (처음 한 번만)
+# OCR 모듈 로드 (최초 1회)
 def ocr_module():
     global _ocr
     with _ocr_lock:
@@ -82,7 +79,7 @@ def won(value):
     return number
 
 
-# 뽑은 항목 → contracts 칸 (채희 님 save_contract_to_db와 같은 규칙)
+# 추출 항목 → contracts 컬럼 매핑
 def contract_columns(data):
     ocr = ocr_module()
     contract_date = ocr.parse_single_date(data.get("계약체결일"))

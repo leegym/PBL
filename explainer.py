@@ -18,7 +18,7 @@ from rag_search import (
 )
 from reranker import rerank, MANDATORY_RULES
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # Gemini 설정
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
@@ -68,13 +68,10 @@ MAJOR_CATEGORY_NAMES = {
 }
 
 
-# =====================================================================
-# 0. 팀원 코드 연결 지점 (규칙표 판정 결과)
-# =====================================================================
+# 0. 규칙표 판정 결과 스키마
 
-# 규칙표 판정 결과 입력 형식 (모든 특약에 하나씩 있고, 대분류·세부 유형은 항상 들어 있음)
-# 규칙표는 팀원 코드 안에서만 쓰고, 여기서는 판정 결과만 받음
-# grade가 있으면 그 등급으로 바로 설명, grade = None이면 RAG 경로로 등급을 정함
+# 규칙표 판정 결과 입력 형식
+# grade가 있으면 해당 등급으로 설명 생성, grade = None이면 RAG 경로로 등급 결정
 class FormValue(TypedDict):
     value: object       # 값 (여러 개 선택 칸이면 목록)
 
@@ -102,13 +99,11 @@ class RuleResult(TypedDict):
 
 
 def to_rule_result(raw: dict) -> RuleResult:
-    """팀원 규칙표 판정 코드 연결 지점: 팀원 코드 출력 → RuleResult (지금은 그대로 반환)"""
+    """규칙표 판정 결과를 RuleResult 형식으로 변환"""
     return raw
 
 
-# =====================================================================
 # 1. 공통 도구
-# =====================================================================
 
 # 잘린 JSON에서 끝까지 완성된 객체 중 model 형식에 맞는 것만 꺼냄
 def salvage_items(text: str | None, model: type[BaseModel]) -> list[BaseModel]:
@@ -142,9 +137,7 @@ def category_text(item: dict) -> str:
     return f"{major} {MAJOR_CATEGORY_NAMES.get(major, '')} / {item['sub_type']}"
 
 
-# =====================================================================
 # 2. 근거 가져오기 (판정 결과의 참고 판례 제목은 DB 조회, RAG 경로 조문은 검색·리랭크)
-# =====================================================================
 
 # 사건번호 모양만 뽑음 (예: "대법원 94다34692 판결" → 94다34692, "94다34692, 94다34708" → 둘 다)
 CASE_NO_RE = re.compile(r"\d{2,4}[가-힣]{1,3}\d+")
@@ -311,9 +304,7 @@ def search_cards(items: list[dict]) -> dict[str, list[dict]]:
     return {}
 
 
-# =====================================================================
 # 3. 등급 의견 (RAG 경로 전용)
-# =====================================================================
 
 class Opinion(BaseModel):
     grade: Literal["위험", "주의", "일반"] = Field(
@@ -461,9 +452,7 @@ def get_opinions(target: dict, articles: list[dict]) -> list[dict]:
     return opinions
 
 
-# =====================================================================
 # 4. 의견 종합과 보정 (코드)
-# =====================================================================
 
 # 붙인 강행규정은 그것을 붙이게 만든 조문(trigger)도 근거에 남았을 때만 남김
 # (조건은 reranker.py의 MANDATORY_RULES를 그대로 씀)
@@ -557,9 +546,7 @@ def decide_rag_grade(target: dict, opinions: list[dict], articles: list[dict]) -
     }
 
 
-# =====================================================================
 # 5. 설명 (RAG 경로는 LLM으로 생성, 규칙에 걸린 특약은 규칙표 설명 + 검사·검증한 LLM 보충)
-# =====================================================================
 
 # 근거는 번호(ref)로만 고르게 하고, 법령명·조 번호는 코드가 원래 자료에서 채움
 class BasisPoint(BaseModel):
@@ -733,9 +720,7 @@ def rule_source_text(item: dict) -> str:
     return "\n".join(texts)
 
 
-# =====================================================================
 # 5-1. 규칙표 경로 보충 검사 (코드): 숫자·조문·판례가 근거 자료에 있는지, 금지 표현·등급 표현
-# =====================================================================
 
 KOREAN_NUMBERS = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10}
 
@@ -908,9 +893,7 @@ def check_rule_note(item: dict, note: RuleNoteItem) -> dict:
     return checked
 
 
-# =====================================================================
 # 5-2. 규칙표 경로 보충: 긴 요약 줄이기 재요청, 검증 LLM
-# =====================================================================
 
 class ShortHeadline(BaseModel):
     target_id: str
@@ -1316,9 +1299,7 @@ def explain_clauses(items: list[dict], rule_items: list[dict]) -> tuple[dict[str
     return explanations, rule_notes
 
 
-# =====================================================================
 # 6. 전체 실행
-# =====================================================================
 
 # RuleResult가 없어 분석하지 못한 특약의 결과 문구
 FAILED_EXPLANATION = {
@@ -1439,7 +1420,7 @@ def analyze_clauses(targets: list[dict], rule_results: list[RuleResult]) -> list
 
 
 # 실행 결과 출력 (__main__ test용)
-SAMPLE_DIR = Path(__file__).resolve().parent.parent / "json_data"   # 팀원에게 넘겨받는 JSON 샘플 폴더 (app/json_data)
+SAMPLE_DIR = Path(__file__).resolve().parent.parent / "json_data"   # 테스트용 JSON 샘플 폴더
 WRAP_WIDTH = 45   # 긴 문장을 줄바꿈할 글자 수 (한글 기준)
 
 
@@ -1517,7 +1498,7 @@ def print_results(results: list[dict], clause_by_id: dict[str, str]):
 # 실행
 if __name__ == "__main__":
 
-    # 팀원에게 넘겨받는 데이터 (샘플): 특약 목록(파싱 결과)과 판정 결과(RuleResult)
+    # 테스트용 샘플 데이터: 특약 목록(파싱 결과)과 판정 결과(RuleResult)
     targets = load_json(SAMPLE_DIR / "targets.json")
     rule_results = load_json(SAMPLE_DIR / "rule_results.json")
 

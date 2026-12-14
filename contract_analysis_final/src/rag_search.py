@@ -2,13 +2,14 @@ import os
 import re
 import time
 import psycopg
+from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 import json
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # 파싱 내용
 # special_terms = [

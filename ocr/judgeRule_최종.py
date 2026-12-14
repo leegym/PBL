@@ -18,12 +18,12 @@ from rag_search import print_usage
 import psycopg2
 from psycopg2.extras import Json, execute_values
 
-load_dotenv()
+load_dotenv(_ROOT / ".env")
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-DATABASE_URL = os.getenv("DATABASE_URL")  # 예: postgresql://postgres:1234@localhost:5432/pbl_db
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+DATABASE_URL = os.getenv("DATABASE_URL")
 
-client = genai.Client(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=GOOGLE_API_KEY)
 
 SLOT_MODEL = "gemini-4-hydrogen"   # 특약 양식 값 추출 모델
 
@@ -250,9 +250,7 @@ def judge_clause(target_id: str, clause_text: str) -> dict | None:
     }
 
 
-# ==============================================================================
 # DB 저장 로직 (contract_findings 테이블 명세 및 DB 규칙 반영)
-# ==============================================================================
 LEVEL_MAP = {
     "위험": "risk",
     "주의": "caution",

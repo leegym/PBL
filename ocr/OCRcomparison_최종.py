@@ -2,11 +2,12 @@ import json
 import os
 import re
 from fractions import Fraction
+from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
 
 def get_db_connection():

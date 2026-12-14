@@ -1,6 +1,5 @@
-# 시세 분석 (월세 비교)
-# 루트의 preAnalyze_최종.py(채희 님 코드)를 불러와서 그대로 씀 — 그 파일은 고치지 않음
-# 입력은 앱에서 직접 받고(DB 아님), 결과는 run_full_analysis가 돌려주는 JSON 그대로 앱에 보냄
+# 시세 분석 (월세 비교 - preAnalyze_최종.py 연동)
+# 앱에서 입력받은 조건으로 DB(rent_prices) 지역 통계 기반 분석 결과를 반환함
 import importlib.util
 import math
 import os
@@ -14,7 +13,7 @@ _price = None
 _price_lock = threading.Lock()
 
 
-# 채희 님 코드 불러오기 (처음 한 번만)
+# 시세 분석 모듈 로드 (최초 1회)
 def price_module():
     global _price
     with _price_lock:
@@ -72,10 +71,10 @@ def read_input(body):
         "area_m2": area_m2 if area_m2 else None,  # 0이면 안 넣은 걸로
         "build_year": number("build_year", "건축년도", whole=True, low=1900, high=date.today().year + 1),
         "months": number("months", "계약 기간", whole=True, low=1, high=240),
-        "month": str(month).zfill(2) if month else None,  # 채희 님 코드는 "01" 같은 글자로 받음
+        "month": str(month).zfill(2) if month else None,  # 두 자리 월 문자열("01"~"12")
     }
 
 
-# 분석 실행 → 채희 님 코드가 만든 JSON(dict) 그대로
+# 시세 분석 실행
 def analyze(values):
     return price_module().run_full_analysis(**values)
