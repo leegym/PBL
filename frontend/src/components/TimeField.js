@@ -1,8 +1,10 @@
-// 시각 고르기 칸 (알림 시각 등): 누르면 아래에서 시·분 휠이 올라옴 (자판 대신 위아래로 굴려서 고름)
-// 아이폰: 아이폰 기본 시간 휠(DateTimePicker), 안드로이드·웹: 직접 만든 휠 (아이폰 휠과 비슷한 모양)
+// 시각 고르기 칸 (알림 시각 등): 누르면 시·분 휠이 뜸 (자판 대신 위아래로 굴려서 고름)
+// 아이폰: 아래에서 올라오는 창 + 아이폰 기본 시간 휠(DateTimePicker)
+// 안드로이드(삼성 등): 폰 기본 시간 선택창(휠 모양)을 바로 띄움 — 직접 만든 휠은 삼성에서 분이 안 골라져서 안 씀
+// 웹: 아래에서 올라오는 창 + 직접 만든 휠
 // value: "09:30" 모양 글자, 비어 있으면 "" (안 고름)
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { useRef, useState } from "react";
 import { Animated, Modal, Platform, Pressable, ScrollView, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -133,6 +135,20 @@ export default function TimeField(props) {
 
   function show() {
     const [h, m] = parseTime(value, defaultTime);
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        value: new Date(2000, 0, 1, h, m),
+        mode: "time",
+        display: "spinner",
+        is24Hour: true,
+        positiveButton: { label: "확인", textColor: color.main },
+        negativeButton: { label: "취소", textColor: color.gray },
+        onValueChange: function (event, date) {
+          onChange(pad(date.getHours()) + ":" + pad(date.getMinutes()));
+        },
+      });
+      return;
+    }
     setHour(h);
     setMinute(m);
     setOpen(true);
