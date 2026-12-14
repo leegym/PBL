@@ -6,10 +6,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api, dday, shortTime, ymd } from "../constants/api";
+import { HOME_ALARM_HOUR, homeEvents, homeEventsOn } from "../constants/homeEvents";
 import { color, s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
 
 const days = ["월", "화", "수", "목", "금", "토", "일"];
+
+// 내 집 일정 아이콘 (월세 납입 / 퇴실 / 전입신고)
+const HOME_ICONS = { rent: "cash-outline", move_out: "log-out-outline", move_in_report: "home-outline" };
 
 // 메뉴 4칸
 const menus = [
@@ -87,6 +91,7 @@ export default function Life() {
   const [todos, setTodos] = useState([]); // 루틴 전체
   const [todayList, setTodayList] = useState([]);
   const [schedules, setSchedules] = useState([]);
+  const [home, setHome] = useState(null); // 내 집 정보 (월세 납입일·퇴실·전입신고를 캘린더에 표시)
   const [recycle, setRecycle] = useState([]);
   const dong = user && user.campus === "chilam" ? "칠암동" : "가좌동";
   const [error, setError] = useState("");
@@ -106,12 +111,14 @@ export default function Life() {
         setTodos([]);
         setTodayList([]);
         setSchedules([]);
+        setHome(null);
         setError("");
         return;
       }
       setTodos(await api("/api/todos"));
       setTodayList(await api("/api/todos/today"));
       setSchedules(await api("/api/schedules"));
+      setHome(await api("/api/residences/current"));
       setRecycle(await api("/api/recycle/today?dong=" + encodeURIComponent(dong)));
       setError("");
     } catch (e) {
@@ -179,10 +186,17 @@ export default function Life() {
     return schedules.filter(function (item) { return String(item.schedule_date).slice(0, 10) === key; });
   }
 
+  // 그날 내 집 일정 (월세 납입, 퇴실 한 달 전·10일 전·퇴실일, 입실 날 전입신고)
+  const homeList = homeEvents(home);
+  function homeOn(d) {
+    return homeEventsOn(home, d, homeList);
+  }
+
   // 고른 날 값
   const selDate = toDate(selected);
   const pickRoutines = routinesFor(selected, selDate);
   const pickSchedules = schedulesOn(selected);
+  const pickHome = homeOn(selDate);
   let selTitle = (selDate.getMonth() + 1) + "월 " + selDate.getDate() + "일 (" + days[(selDate.getDay() + 6) % 7] + ")";
   if (selected === todayKey) {
     selTitle = "오늘 · " + selTitle;
@@ -315,6 +329,9 @@ export default function Life() {
               for (let n = 0; n < count; n++) {
                 dots.push(<View key={n} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: color.main, marginHorizontal: 1 }} />);
               }
+              if (homeOn(d).length > 0) { // 내 집 일정은 주황 점
+                dots.push(<View key="home" style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: color.orange, marginHorizontal: 1 }} />);
+              }
               let numColor = color.text;
               if (isToday) {
                 numColor = "#fff";
@@ -337,9 +354,19 @@ export default function Life() {
         {/* 고른 날 할일 */}
         <View style={[s.box, { padding: 14, marginTop: 10 }]}>
           <Text style={{ fontSize: 14, fontWeight: "bold", color: color.text, marginBottom: 4 }}>{selTitle}</Text>
-          {pickRoutines.length === 0 && pickSchedules.length === 0 ? (
+          {pickRoutines.length === 0 && pickSchedules.length === 0 && pickHome.length === 0 ? (
             <Text style={{ fontSize: 13, color: "#aaa", paddingVertical: 6 }}>이 날은 할 일이 없어요</Text>
           ) : null}
+
+          {pickHome.map(function (item) {
+            return (
+              <TouchableOpacity key={item.key} style={[s.row, { paddingVertical: 7 }]} onPress={function () { router.push("/mypage"); }}>
+                <Ionicons name={HOME_ICONS[item.kind] || "home-outline"} size={18} color={color.orange} />
+                <Text style={{ flex: 1, fontSize: 14, color: color.text, marginLeft: 8 }}>{item.title}</Text>
+                {item.alarm ? <Text style={{ fontSize: 12, color: color.gray }}>알림 {String(HOME_ALARM_HOUR).padStart(2, "0")}:00</Text> : null}
+              </TouchableOpacity>
+            );
+          })}
 
           {pickRoutines.map(function (item) {
             const isTodayPick = selected === todayKey; // 오늘만 체크 가능

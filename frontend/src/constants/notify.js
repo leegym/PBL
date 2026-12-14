@@ -2,8 +2,10 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { api } from "./api";
+import { homeAlarms } from "./homeEvents";
 
 const PREFIX = "schedule-"; // 예약 이름
+const HOME_PREFIX = "home-"; // 내 집 정보 알림 예약 이름 (퇴실 한 달 전·10일 전, 입실 날 전입신고)
 const CHANNEL = "default"; // 안드 채널
 
 export const typeNames = {
@@ -77,7 +79,7 @@ export async function syncAlarms() {
     // 옛 예약 취소
     const old = await Notifications.getAllScheduledNotificationsAsync();
     for (let i = 0; i < old.length; i++) {
-      if (old[i].identifier.startsWith(PREFIX)) {
+      if (old[i].identifier.startsWith(PREFIX) || old[i].identifier.startsWith(HOME_PREFIX)) {
         await Notifications.cancelScheduledNotificationAsync(old[i].identifier);
       }
     }
@@ -114,6 +116,25 @@ export async function syncAlarms() {
     // 보냄 표시
     if (newIds.length > 0) {
       await api("/api/schedules/sent", "POST", { ids: newIds });
+    }
+
+    // 내 집 정보 알림 (퇴실 한 달 전·10일 전, 입실 날 전입신고 / 그날 오전 9시)
+    try {
+      const home = await api("/api/residences/current");
+      const alarms = homeAlarms(home);
+      for (let i = 0; i < alarms.length; i++) {
+        await Notifications.scheduleNotificationAsync({
+          identifier: HOME_PREFIX + alarms[i].id,
+          content: { title: "[내 집] " + alarms[i].title, body: alarms[i].body },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: alarms[i].date,
+            channelId: CHANNEL,
+          },
+        });
+      }
+    } catch (e) {
+      console.log("내 집 알림 예약 실패:", e.message);
     }
   } catch (e) {
     console.log("알림 예약 실패:", e.message);
