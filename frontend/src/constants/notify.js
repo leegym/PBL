@@ -9,10 +9,9 @@ import { Alert, AppState, Linking, Platform } from "react-native";
 import { api } from "./api";
 import { homeAlarms } from "./homeEvents";
 
-const PREFIX = "schedule-"; // 예약 이름
-const HOME_PREFIX = "home-"; // 내 집 정보 알림 예약 이름 (월세 납입일, 퇴실 한 달 전·10일 전, 입실 날 전입신고)
-const ROUTINE_PREFIX = "routine-"; // 루틴 알림 예약 이름
-// 기존 "default" 채널이 낮은 중요도로 굳어 있으면 안드로이드가 배너·소리를 막으므로 새 HIGH/MAX 채널 ID 사용
+const PREFIX = "schedule-";
+const HOME_PREFIX = "home-";
+const ROUTINE_PREFIX = "routine-";
 const CHANNEL = "life-alarms-high-v2";
 
 const KOR_DAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -32,7 +31,6 @@ export const typeNames = {
   etc: "기타",
 };
 
-// 앱이 켜져 있을 때도 상단 헤드업 배너 + 소리 표시
 Notifications.setNotificationHandler({
   handleNotification: async function () {
     return {
@@ -45,7 +43,7 @@ Notifications.setNotificationHandler({
   },
 });
 
-// 알림 채널 생성 및 권한 확인 (interactive=true일 때 권한이 꺼져 있으면 설정 이동 안내)
+// 알림 채널 생성 및 권한 확인
 async function allowed(interactive = false) {
   if (Platform.OS === "web") {
     return false;
@@ -63,9 +61,7 @@ async function allowed(interactive = false) {
         lightColor: "#FF231F7C",
         lockscreenVisibility: AndroidNotificationVisibility?.PUBLIC ?? 1,
       });
-    } catch (_) {
-      // 일부 SDK 버전의 채널 반환값 직렬화 버그 무시 (채널 생성은 정상 처리됨)
-    }
+    } catch (_) {}
   }
 
   let perm = await Notifications.getPermissionsAsync();
@@ -87,22 +83,18 @@ async function allowed(interactive = false) {
     return false;
   }
 
-  // 안드로이드 12+ 정확한 알람 권한 확인 (개발 빌드 APK에서 SCHEDULE_EXACT_ALARM 선언 시 설정 화면 연결)
   if (Platform.OS === "android" && interactive && Notifications.getExactAlarmPermissionsAsync) {
     try {
       const exact = await Notifications.getExactAlarmPermissionsAsync();
       if (!exact.granted && exact.canAskAgain && Notifications.requestExactAlarmPermissionsAsync) {
         await Notifications.requestExactAlarmPermissionsAsync();
       }
-    } catch (_) {
-      // Expo Go 등 매니페스트에 SCHEDULE_EXACT_ALARM이 없는 환경에서는 무시
-    }
+    } catch (_) {}
   }
 
   return true;
 }
 
-// 안드로이드 배터리 최적화 지연을 피하는 정각 알람 트리거 생성
 function dateTrigger(date) {
   const trigger = {
     type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -110,14 +102,11 @@ function dateTrigger(date) {
     channelId: CHANNEL,
   };
   if (Platform.OS === "android") {
-    // canScheduleExactAlarms()가 허용된 환경에서는 setAlarmClock()으로 지연 없이 정각 실행되고,
-    // 미허용 환경에서는 네이티브 모듈이 안전하게 setAndAllowWhileIdle()로 폴백함
     trigger.delivery = "alarmClock";
   }
   return trigger;
 }
 
-// 즉시 발송 트리거 (정각 도달 또는 현재 분 알림용)
 function immediateTrigger() {
   if (Platform.OS === "android") {
     return { channelId: CHANNEL };
@@ -145,7 +134,6 @@ async function checkExactAlarms() {
 
   for (let i = 0; i < pendingExactAlarms.length; i++) {
     const item = pendingExactAlarms[i];
-    // 정각 50ms 전부터 도달로 판정해 시계가 분 단위로 바뀌는 즉시 울리게 처리
     if (item.targetMs <= now + 50) {
       due.push(item);
     } else {
@@ -164,12 +152,10 @@ async function checkExactAlarms() {
     }
     firedExactKeys.add(dedupKey);
 
-    // OS AlarmManager 백업 예약을 먼저 취소해 뒤늦게 중복 알림이 뜨지 않도록 차단
     try {
       await Notifications.cancelScheduledNotificationAsync(item.identifier);
     } catch (_) {}
 
-    // 너무 오래전에 지나간 알림(5분 초과)은 무시하고, 최근 도래 알림만 즉시 표시
     if (now - item.targetMs <= 5 * 60 * 1000) {
       try {
         await Notifications.scheduleNotificationAsync({
@@ -200,7 +186,6 @@ function armExactTimer() {
     }
   }
 
-  // 32비트 setTimeout 오버플로(24.8일) 및 시계 변경 오차를 막기 위해 최대 30초 단위로 깨어나 재계산
   const waitMs = Math.min(Math.max(0, earliest - Date.now()), 30 * 1000);
   exactTimerId = setTimeout(checkExactAlarms, waitMs);
 }
@@ -217,8 +202,7 @@ function ensureAppStateListener() {
   });
 }
 
-// 앱 실행 중에는 JS 정밀 타이머가 00.0초 정각에 즉시 울리고,
-// 앱 완전 종료 시에는 OS AlarmManager(+2초 백업)가 울리도록 이중 예약
+// 정각 타이머 + OS 백업 알람 이중 예약
 async function scheduleHybridExactAlarm(identifier, targetDate, content) {
   const targetMs = targetDate instanceof Date ? targetDate.getTime() : Number(targetDate);
   const dedupKey = identifier + "@" + targetMs;
@@ -230,7 +214,6 @@ async function scheduleHybridExactAlarm(identifier, targetDate, content) {
     });
   }
 
-  // JS 정밀 타이머가 정각(0초)에 먼저 취소할 수 있도록 OS 백업 알람은 2초 뒤로 등록
   const osBackupDate = new Date(targetMs + 2000);
   await Notifications.scheduleNotificationAsync({
     identifier: identifier,
@@ -239,15 +222,12 @@ async function scheduleHybridExactAlarm(identifier, targetDate, content) {
   });
 }
 
-// "09:00" / "09:00:00" → { hour, minute } (없거나 모양이 다르면 null)
 function toHourMinute(text) {
   const match = /^(\d{1,2}):(\d{2})/.exec(String(text || "").trim());
   if (!match) return null;
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
-// PostgreSQL TIMESTAMPTZ 문자열("2026-12-15 00:20:00+09:00", "+09", "Z", 오프셋 없음 등)을
-// Hermes 엔진에서도 NaN 없이 정확한 밀리초 타임스탬프로 변환
 export function toTime(text) {
   if (!text) return NaN;
   const raw = String(text).trim();
@@ -278,7 +258,6 @@ export function toTime(text) {
   return new Date(raw).getTime();
 }
 
-// 화면 표시용 로컬 "HH:mm" (서버가 UTC로 내려주든 +09:00으로 내려주든 폰 로컬 시각으로 표시)
 export function remindTimeLabel(text) {
   const ms = toTime(text);
   if (isNaN(ms)) {
@@ -318,7 +297,6 @@ function isRoutineDayMatch(item, d) {
   return false;
 }
 
-// 루틴 반복 조건(daily / weekly / monthly / none)에 맞는 다가오는 알림 시각 목록 계산
 function upcomingRoutineDates(item, hm, skipOneShot) {
   const now = Date.now();
   const repeatType = item.repeat_type || "none";
@@ -338,7 +316,6 @@ function upcomingRoutineDates(item, hm, skipOneShot) {
 
     if (candidate.getTime() <= now) continue;
 
-    // '한 번(none)' 루틴은 생성일(또는 오늘 지났으면 내일) 한 번만 울리고 지난 옛 루틴은 제외
     if (repeatType === "none" && !isNaN(createdMs) && candidate.getTime() - createdMs > 36 * 60 * 60 * 1000) {
       continue;
     }
@@ -350,7 +327,7 @@ function upcomingRoutineDates(item, hm, skipOneShot) {
   return dates;
 }
 
-// 루틴(todos.remind_time) 알림 예약
+// 루틴 알림 예약
 async function scheduleRoutines() {
   const todos = await api("/api/todos");
   if (!Array.isArray(todos)) return;
@@ -371,7 +348,6 @@ async function scheduleRoutines() {
       priority: AndroidNotificationPriority?.MAX ?? "max",
     };
 
-    // 방금 추가한 루틴의 알림 시각이 현재 '분'과 같으면 내일로 넘기지 않고 즉시 발송
     const createdMs = toTime(item.created_at);
     const justCreated = !isNaN(createdMs) && Math.abs(now - createdMs) < 90 * 1000;
     const todayTarget = new Date(today.getFullYear(), today.getMonth(), today.getDate(), hm.hour, hm.minute, 0, 0).getTime();
@@ -433,7 +409,6 @@ async function runSyncAlarms(options = {}) {
       }
     }
 
-    // 미래 예약 (+ 방금 현재 '분'으로 추가한 미발송 알림은 스킵하지 않고 즉시 발송)
     const now = Date.now();
     const newIds = [];
     for (let i = 0; i < list.length; i++) {
@@ -482,7 +457,6 @@ async function runSyncAlarms(options = {}) {
       }
     }
 
-    // 보냄 표시 (실패해도 나머지 알림 예약은 계속 진행)
     if (newIds.length > 0) {
       try {
         await api("/api/schedules/sent", "POST", { ids: newIds });
@@ -491,7 +465,7 @@ async function runSyncAlarms(options = {}) {
       }
     }
 
-    // 내 집 정보 알림 (월세 납입일, 퇴실 한 달 전·10일 전, 입실 날 전입신고 / 그날 오전 9시)
+    // 내 집 정보 알림 예약
     try {
       const home = await api("/api/residences/current");
       const alarms = homeAlarms(home);
@@ -524,7 +498,6 @@ async function runSyncAlarms(options = {}) {
   }
 }
 
-// 동시에 여러 번 호출되어도 이전 취소가 새 예약을 지우지 않도록 직렬 실행
 export function syncAlarms(options) {
   syncChain = syncChain.then(
     function () { return runSyncAlarms(options); },

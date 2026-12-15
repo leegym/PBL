@@ -13,11 +13,11 @@ const CARD_WIDTH = 120;
 
 export default function Registry() {
   const { isLoggedIn, requireAuth } = useAuth();
-  const [contracts, setContracts] = useState([]); // 부동산 계약서
-  const [registries, setRegistries] = useState([]); // 등기부등본
+  const [contracts, setContracts] = useState([]);
+  const [registries, setRegistries] = useState([]);
   const [error, setError] = useState("");
-  const [contractId, setContractId] = useState(null); // 고른 계약서 (1개)
-  const [registryId, setRegistryId] = useState(null); // 고른 등기부 (1개)
+  const [contractId, setContractId] = useState(null);
+  const [registryId, setRegistryId] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
 
   async function load() {
@@ -41,12 +41,10 @@ export default function Registry() {
     }
   }
 
-  // 보일 때 갱신
   useFocusEffect(useCallback(function () {
     load();
   }, [isLoggedIn]));
 
-  // 올리기 화면으로 이동 (계약서: /upload, 등기부: /upload?type=registry)
   function goUpload(kind) {
     const label = kind === "registry" ? "등기부 업로드" : "계약서 업로드";
     if (!requireAuth(label)) return;
@@ -57,14 +55,13 @@ export default function Registry() {
     Alert.alert(title, message);
   }
 
-  // 같은 걸 다시 누르면 해제, 다른 걸 누르면 교체 (줄마다 1개만)
   function toggle(setter, id) {
     setter(function (prev) { return prev === id ? null : id; });
   }
 
   const canAnalyze = contractId !== null && registryId !== null && !analyzing;
 
-  // 비교하기: 등기부를 계약서에 연결하고 OCRcomparison 교차 점검 화면으로 이동
+  // 등기부·계약서 교차 점검 요청
   async function analyze() {
     if (!canAnalyze) return;
     setAnalyzing(true);
@@ -123,20 +120,17 @@ export default function Registry() {
   );
 }
 
-// 한 줄: 제목 + ＋카드(고정) + 파일 카드들(가로로 넘김)
 function Shelf(props) {
   return (
     <View style={{ flex: 1, paddingTop: 14 }}>
       <Text style={[s.sectionTitle, { marginBottom: 10, paddingHorizontal: 16 }]}>{props.title}</Text>
       <View style={{ flexDirection: "row", paddingLeft: 16 }}>
-        {/* 추가 카드 */}
         <TouchableOpacity style={{ width: CARD_WIDTH }} onPress={props.onAdd}>
           <View style={[s.thumb, { borderStyle: "dashed", borderColor: "#ccc" }]}>
             <Text style={{ fontSize: 40, color: "#bbb" }}>＋</Text>
           </View>
         </TouchableOpacity>
 
-        {/* 올린 파일 (최신이 왼쪽, 오른쪽으로 넘김) */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingRight: 16 }}>
           {props.items.length === 0 ? (
             <View style={{ height: 150, justifyContent: "center", marginLeft: 14 }}>
@@ -148,14 +142,12 @@ function Shelf(props) {
             return (
               <TouchableOpacity key={item.id} style={{ width: CARD_WIDTH, marginLeft: 10 }}
                 disabled={!props.onOpen} onPress={function () { props.onOpen(item); }}>
-                {/* 미리보기 */}
                 <View style={[s.thumb, { overflow: "hidden" }, selected && { borderColor: color.main, borderWidth: 2 }]}>
                   <Image
                     source={{ uri: fileUrl(props.api + "/" + item.id + "/pages/1"), headers: { "ngrok-skip-browser-warning": "true" } }}
                     style={{ width: "100%", height: "100%" }}
                     resizeMode="cover"
                   />
-                  {/* 선택 동그라미 (카드를 누르면 보기, 동그라미를 누르면 선택) */}
                   <TouchableOpacity onPress={function () { props.onSelect(item); }} hitSlop={10}
                     style={{ position: "absolute", top: 6, right: 6, backgroundColor: "#fff", borderRadius: 13 }}>
                     <Ionicons name={selected ? "checkmark-circle" : "ellipse-outline"} size={26} color={selected ? color.main : "#bbb"} />

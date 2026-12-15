@@ -18,7 +18,6 @@ function serverAddress() {
 
 export const SERVER = serverAddress();
 
-// 사용자 번호
 let currentUserId = "";
 
 export function setCommonUserId(id) {
@@ -85,7 +84,6 @@ export function fileUrl(path) {
     return SERVER + path + "?user_id=" + encodeURIComponent(currentUserId);
 }
 
-// 초 제거
 export function shortTime(text) {
     if (!text) {
         return "";
@@ -93,9 +91,6 @@ export function shortTime(text) {
     return String(text).slice(0, 5);
 }
 
-// [공용]
-
-// 시각 표시
 export function postTime(text) {
     const t = String(text);
     const now = new Date();
@@ -106,7 +101,6 @@ export function postTime(text) {
     return t.slice(5, 7) + "/" + t.slice(8, 10);
 }
 
-// D-day
 export function dday(dateText) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -122,7 +116,6 @@ export function dday(dateText) {
     }
 }
 
-// 날짜 글자
 export function ymd(d) {
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }

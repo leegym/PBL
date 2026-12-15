@@ -29,11 +29,10 @@ export default function ScheduleScreen() {
   const [list, setList] = useState([]);
   const [error, setError] = useState("");
 
-  // 입력값
   const [title, setTitle] = useState("");
   const [memo, setMemo] = useState("");
-  const [date, setDate] = useState(""); // 날짜
-  const [time, setTime] = useState(""); // "10:00"
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
 
   async function load() {
     if (!isLoggedIn) {
@@ -62,13 +61,11 @@ export default function ScheduleScreen() {
       Alert.alert("일정 이름을 적어주세요");
       return;
     }
-    // 날짜 검사
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
       Alert.alert("날짜를 골라주세요");
       return;
     }
 
-    // 날짜+시각 (기기 로컬 타임존 오프셋을 명시해 DB가 UTC여도 시각이 밀리지 않게 전송)
     let remindAt = null;
     if (time.trim() !== "") {
       const [y, mo, da] = date.trim().split("-").map(Number);
@@ -103,7 +100,7 @@ export default function ScheduleScreen() {
       setDate("");
       setTime("");
       await load();
-      await syncAlarms({ interactive: true }); // 폰 예약
+      await syncAlarms({ interactive: true });
     } catch (e) {
       Alert.alert("추가 실패", e.message);
     }
@@ -120,7 +117,7 @@ export default function ScheduleScreen() {
           try {
             await api("/api/schedules/" + item.id, "DELETE");
             load();
-            syncAlarms(); // 예약 취소
+            syncAlarms();
           } catch (e) {
             Alert.alert("삭제 실패", e.message);
           }

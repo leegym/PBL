@@ -10,7 +10,6 @@ import { api } from "../constants/api";
 import { won } from "../constants/format";
 import { color, s } from "../constants/styles";
 
-// 천 단위 쉼표
 function comma(n) {
   if (n === null || n === undefined) {
     return "0";
@@ -22,12 +21,11 @@ function comma(n) {
   return String(Math.round(num)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
-// 알림창
 function showAlert(title, message) {
   Alert.alert(title, message);
 }
 
-// 상단 비교 대상 카드 (계약서 ↔ 등기부등본)
+// 비교 대상 카드
 function TargetPairCard(props) {
   const contract = props.contract;
   const registry = props.registry;
@@ -225,20 +223,16 @@ function CheckCard(props) {
 
   return (
     <View style={[s.box, { padding: 15, marginBottom: 12 }]}>
-      {/* 카드 헤더 */}
       <Text style={{ fontSize: 15, fontWeight: "bold", color: color.text }}>{item.no}. {item.title}</Text>
 
-      {/* 비교 수치 박스 */}
       <MetricBlock item={item} />
 
-      {/* 판정 본문 */}
       <Text style={{ fontSize: 14, color: color.text, lineHeight: 21, marginTop: 12 }}>{item.summary}</Text>
 
       {item.privacy_masked ? (
         <Text style={{ fontSize: 12, color: color.gray, marginTop: 6 }}>성명은 개인정보 보호를 위해 비식별(해시) 상태로 일치 여부를 대조했어요.</Text>
       ) : null}
 
-      {/* 안내 박스 */}
       {guides.map(function (guide, idx) {
         let guideText = guide.text;
         if (typeof guide === "string") {
@@ -251,7 +245,6 @@ function CheckCard(props) {
         );
       })}
 
-      {/* 법령 부연 설명 */}
       {item.footnote ? (
         <Text style={{ fontSize: 12, color: color.gray, lineHeight: 18, marginTop: 8 }}>{item.footnote}</Text>
       ) : null}
@@ -279,7 +272,6 @@ export default function RegistryCompareScreen() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
 
-  // 결과 불러오기
   const load = useCallback(async function () {
     if (!registryId || !contractId) {
       setError("비교할 계약서와 등기부 정보가 없어요.");
@@ -314,7 +306,6 @@ export default function RegistryCompareScreen() {
     };
   }, [processing, load]);
 
-  // 다시 비교 요청
   async function retryCompare() {
     try {
       const res = await api("/api/registries/" + registryId + "/compare", "POST", { contract_id: Number(contractId) });
@@ -325,7 +316,6 @@ export default function RegistryCompareScreen() {
     }
   }
 
-  // 삭제 실행
   async function doRemove() {
     if (!fromMypage || !registryId) {
       return;
@@ -338,7 +328,6 @@ export default function RegistryCompareScreen() {
     }
   }
 
-  // 삭제 확인
   function removeCompare() {
     if (!fromMypage || !registryId) {
       return;
@@ -350,7 +339,6 @@ export default function RegistryCompareScreen() {
     ]);
   }
 
-  // 뒤로 가기 (비교 중일 때는 항상 홈으로 이동)
   function goBack() {
     if (processing) {
       router.navigate("/");
@@ -363,7 +351,6 @@ export default function RegistryCompareScreen() {
     }
   }
 
-  // 안드로이드 기기 뒤로 가기 버튼도 비교 중일 때 홈으로 이동
   useEffect(function () {
     if (!processing) {
       return;
@@ -377,7 +364,6 @@ export default function RegistryCompareScreen() {
     };
   }, [processing]);
 
-  // 화면 본문
   let body = null;
   if (error !== "") {
     body = <Notice icon="alert-circle-outline" title="불러오지 못했어요" body={error} button="다시 시도" onPress={load} />;

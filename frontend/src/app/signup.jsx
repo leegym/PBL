@@ -16,7 +16,6 @@ import { Feather } from '@expo/vector-icons';
 import { signupUser } from '../api/boardApi';
 import { useAuth } from '../context/AuthContext';
 
-// 이메일 형식: 아이디@도메인.최상위 (공백 없이, @는 하나, 점 뒤에 최소 1글자)
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 
 export default function SignupScreen() {

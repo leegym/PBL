@@ -45,7 +45,6 @@ function renderRichText(line) {
   });
 }
 
-// 답변 본문
 function AnswerBody(props) {
   let rawAnswer = "";
   if (props.answer) {
@@ -107,7 +106,6 @@ export default function FaqScreen() {
   const [keyword, setKeyword] = useState("");
   const [openIds, setOpenIds] = useState({});
 
-  // 목록 불러오기
   async function loadFaqs() {
     setLoading(true);
     try {
@@ -132,7 +130,6 @@ export default function FaqScreen() {
     loadFaqs();
   }, []);
 
-  // 열기·닫기
   function toggleItem(id) {
     const next = {};
     for (const key in openIds) {
@@ -142,7 +139,6 @@ export default function FaqScreen() {
     setOpenIds(next);
   }
 
-  // 카테고리·검색어 걸러내기
   const q = keyword.trim().toLowerCase();
   const filtered = [];
   for (let i = 0; i < faqs.length; i++) {
@@ -162,7 +158,6 @@ export default function FaqScreen() {
     filtered.push(item);
   }
 
-  // 본문 영역
   let listView = null;
   if (loading) {
     listView = <ActivityIndicator color={color.main} style={{ marginTop: 40 }} />;

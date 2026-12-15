@@ -5,7 +5,6 @@ import { router } from "expo-router";
 import { Text } from "./ui";
 import { color, s } from "../constants/styles";
 
-// 비교 상태 글자
 export function compareStatusName(status) {
   if (status === "processing") {
     return "비교 중";
@@ -23,7 +22,6 @@ export default function CompareCard(props) {
   const done = item.status === "completed";
   const failed = item.status === "failed";
 
-  // 오른쪽 표시
   let right = null;
   if (processing) {
     right = <ActivityIndicator size="small" color={color.gray} />;
@@ -41,7 +39,6 @@ export default function CompareCard(props) {
     );
   }
 
-  // 상태 색·굵기
   let statusColor = color.gray;
   let statusWeight = "normal";
   if (done) {

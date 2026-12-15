@@ -51,7 +51,6 @@ function PostItem({ post, onPress, showRegionBadge = false }) {
     : [];
   const firstImageUri = rawImages.length > 0 ? rawImages[0] : null;
 
-  // stage 0: 원본 직접 로드 -> 실패 시 stage 1: 프록시 우회 -> 실패 시 stage 2: 기본 아이콘
   const [errorState, setErrorState] = useState({ uri: null, stage: 0 });
   const currentStage = errorState.uri === firstImageUri ? errorState.stage : 0;
 

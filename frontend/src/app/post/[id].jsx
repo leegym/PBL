@@ -65,7 +65,6 @@ export default function PostDetailScreen() {
 
   const targetPostId = post && post.id ? post.id : Array.isArray(id) ? id[0] : id;
 
-  // 일반 게시글은 user.scrap_post_ids, 매물은 user.scrap_listing_ids 기준 (둘 다 DB에 저장)
   const scrapIds = user ? (isListing ? user.scrap_listing_ids : user.scrap_post_ids) : null;
   const isScrapped = Boolean(
     Array.isArray(scrapIds) && scrapIds.map(Number).includes(Number(targetPostId))
@@ -79,7 +78,6 @@ export default function PostDetailScreen() {
         user.liked_post_ids.map(Number).includes(Number(targetPostId))
     );
 
-  // 본인 작성 글 여부 (앱 재실행 후에도 DB user_id 기준으로 정확히 판별)
   const isMine =
     !isListing &&
     Boolean(user && post && post.user_id && Number(post.user_id) === Number(user.id));
@@ -535,7 +533,7 @@ export default function PostDetailScreen() {
             </View>
           )}
 
-          {/* 공감 / 스크랩 버튼 (isLiked, isScrapped 상태 정확히 연결) */}
+          {/* 공감 / 스크랩 버튼 */}
           <View style={styles.actionRow}>
             {!isListing && (
               <TouchableOpacity style={styles.actionButton} onPress={likehandle}>

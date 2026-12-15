@@ -20,7 +20,6 @@ function getBoardServerOrigin() {
 const SERVER_ORIGIN = getBoardServerOrigin();
 const BASE_URL = `${SERVER_ORIGIN}/api`;
 
-// ngrok HTML 경고 페이지 차단 및 안전한 JSON 파싱 공통 함수
 async function requestJson(path, options = {}) {
     const res = await fetch(`${BASE_URL}${path}`, {
         ...options,
@@ -61,17 +60,17 @@ export const MENU = [
     { id: 'myPosts', name: '내가 쓴 글', icon: 'edit-3' },
 ];
 
-// 현재 로그인한 회원 상태 동기화 (AuthContext와 자동 연동)
-// 매물 스크랩은 DB users.scrap_listing_ids에 저장 (게시글 스크랩 scrap_post_ids와 별도)
+// 현재 로그인한 회원 상태 동기화
+// 매물 스크랩은 DB users.scrap_listing_ids에 저장
 let currentAuthUser = null;
 
-// 매물 전체 목록 메모리 캐시 (ngrok 중복 요청 및 렉 방지)
+// 매물 전체 목록 메모리 캐시
 let listingsCache = {
     items: null,
     fetchedAt: 0,
     pendingPromise: null,
 };
-const LISTINGS_CACHE_TTL = 60 * 1000; // 1분간 캐시 유지
+const LISTINGS_CACHE_TTL = 60 * 1000;
 
 export const setApiAuthUser = (userData) => {
     currentAuthUser = userData && userData.id ? userData : null;
@@ -97,14 +96,13 @@ const isListingScrappedByUser = (listingId) => {
     return currentAuthUser.scrap_listing_ids.map(Number).includes(Number(listingId));
 };
 
-// 글쓴이 표시: 탈퇴해서 user_id가 비면 익명 글이어도 '탈퇴한 회원'
+// 글쓴이 표시: 탈퇴해서 user_id가 비면 익명 글이어도 탈퇴한 회원
 const authorOf = (row) => {
     if (!row.user_id) return '탈퇴한 회원';
     if (row.is_anonymous) return '익명';
     return row.nickname ? String(row.nickname).trim() : '탈퇴한 회원';
 };
 
-// 시간 변환 함수
 const formatTime = (dateString) => {
     if (!dateString) return '방금';
     const diff = Math.floor((Date.now() - new Date(dateString).getTime()) / 60000);
@@ -114,7 +112,7 @@ const formatTime = (dateString) => {
     return new Date(dateString).toLocaleDateString();
 };
 
-// 폰 안에서만 열리는 주소 (다른 사람은 볼 수 없음 → 표시하지 않음)
+// 폰 안에서만 열리는 주소 
 const LOCAL_URI = /^(file|content|ph|assets-library|blob):/i;
 
 const parseimageURL = (image_path) => {
@@ -146,14 +144,13 @@ const parseimageURL = (image_path) => {
                 return `${BASE_URL}/image-proxy?url=${encodeURIComponent(url)}`;
             }
             if (url.startsWith('/')) {
-                return `${SERVER_ORIGIN}${url}`; // 서버에 저장된 사진 (/uploads/images/...)
+                return `${SERVER_ORIGIN}${url}`;
             }
             return url;
         });
 };
 
-// 폰에서 파일 업로드: Expo의 fetch는 FormData의 { uri, name, type } 파일을 못 보내서
-// ("Unsupported FormDataPart implementation") React Native 기본 XMLHttpRequest로 보냄 (upload.js와 같은 방식)
+// 모바일 파일 업로드 (XMLHttpRequest)
 const xhrUpload = (path, form, timeout = 60000) =>
     new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -178,11 +175,9 @@ const xhrUpload = (path, form, timeout = 60000) =>
         xhr.send(form);
     });
 
-// 사진 한 장 업로드 → 누구나 볼 수 있는 주소
 const uploadImage = async (img) => {
     const uri = typeof img === 'string' ? img : img && img.uri;
     if (!uri) return null;
-    // 이미 서버에 있는 사진이면 그대로
     if (/^https?:\/\//i.test(uri) || uri.startsWith('/uploads/')) return uri;
 
     const type = (img && img.mimeType) || 'image/jpeg';
@@ -197,7 +192,6 @@ const uploadImage = async (img) => {
     return data.url;
 };
 
-// 고른 사진들(최대 5장) 업로드 → 저장할 JSON 문자열 (없으면 null)
 const uploadImages = async (images) => {
     if (!Array.isArray(images) || images.length === 0) return null;
     const urls = (await Promise.all(images.slice(0, 5).map(uploadImage))).filter(Boolean);
@@ -276,7 +270,7 @@ const comment_tree = (reply_comments, postAuthorId) => {
         if (c.is_deleted) {
             authorLabel = '(삭제)';
         } else if (!c.user_id) {
-            authorLabel = '탈퇴한 회원'; // 탈퇴하면 user_id가 비워짐 (익명 댓글도 동일)
+            authorLabel = '탈퇴한 회원';
         } else if (c.is_anonymous) {
             if (postAuthorId && Number(c.user_id) === Number(postAuthorId)) {
                 authorLabel = '익명(글쓴이)';
@@ -578,7 +572,6 @@ const formatListing = (row) => {
             ? String(row.building_name).trim()
             : '일반 원룸';
 
-    // 검색 및 정렬 시 매번 문자열/날짜를 재가공하지 않도록 최초 1회 미리 계산
     const searchTarget = `${String(row.address || '')}${String(row.building_name || '')}`
         .replace(/\s+/g, '')
         .toLowerCase();
@@ -620,7 +613,7 @@ const formatListing = (row) => {
     };
 };
 
-// 전체 매물을 1회 받아와 메모리에 캐시 (동시 중복 호출 합치기 포함)
+// 매물 목록 메모리 캐시 조회
 async function getMasterListings(forceRefresh = false) {
     const now = Date.now();
     if (
@@ -690,7 +683,6 @@ export const fetchListings = async (
                     Number(a.deposit) - Number(b.deposit)
             );
         } else {
-            // 최신순(DESC) 정렬
             list.sort((a, b) => b._createdMs - a._createdMs || Number(b.id) - Number(a.id));
         }
 
@@ -850,12 +842,12 @@ export const deleteBuildingReview = async (reviewId, userId) => {
     return true;
 };
 
-// 저장된 로그인 정보를 DB 기준으로 새로고침 (스크랩·좋아요 목록)
+// 로그인 회원 정보 새로고침
 export const fetchMe = async (userId) => {
     const { ok, status, data } = await requestJson(`/auth/me?user_id=${encodeURIComponent(userId)}`);
     if (!ok || !data || !data.user) {
         const err = new Error((data && data.error) || '회원 정보 조회 실패');
-        err.status = status; // 404면 탈퇴한 계정
+        err.status = status;
         throw err;
     }
     return data.user;

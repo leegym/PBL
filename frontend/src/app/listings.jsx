@@ -17,7 +17,6 @@ import { BottomBar } from '../components/ui';
 
 const PAGE_SIZE = 15;
 
-// 개별 카드 불필요한 리렌더링 방지
 const ListingRow = memo(({ item, onSelect }) => {
   const handlePress = useCallback(() => {
     onSelect(item.id);
@@ -39,7 +38,6 @@ export default function ListingsScreen() {
 
   const reqSeqRef = useRef(0);
 
-  // 검색어 입력 후 300ms 뒤에만 API 요청 (타이핑 중 연속 요청 방지)
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(listingSearch.trim());
@@ -51,7 +49,7 @@ export default function ListingsScreen() {
     const seq = ++reqSeqRef.current;
     try {
       const data = await fetchListings(campusOption, priceOption, searchOption);
-      if (seq !== reqSeqRef.current) return; // 이전 느린 응답 무시
+      if (seq !== reqSeqRef.current) return;
       const list = Array.isArray(data) ? data : [];
       setListings(list);
       setVisibleCount(PAGE_SIZE);
@@ -60,7 +58,6 @@ export default function ListingsScreen() {
     }
   }, []);
 
-  // 중복 실행되던 useFocusEffect를 제거하고 단일 useEffect로만 조회
   useEffect(() => {
     loadListings(listingCampus, listingPriceSort, debouncedSearch);
   }, [listingCampus, listingPriceSort, debouncedSearch, loadListings]);
@@ -97,7 +94,6 @@ export default function ListingsScreen() {
     [router]
   );
 
-  // 화면에는 15개 단위로만 잘라서 렌더링 (초기 렉 및 메모리 과부하 방지)
   const visibleListings = useMemo(
     () => listings.slice(0, visibleCount),
     [listings, visibleCount]

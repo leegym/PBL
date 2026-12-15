@@ -1,4 +1,4 @@
-// 등기부 보기 (계약서 보기와 같은 모양)
+// 등기부 보기
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useState } from "react";
 import { Alert, ScrollView, TouchableOpacity } from "react-native";
@@ -15,7 +15,6 @@ export default function RegistryScreen() {
   const [registry, setRegistry] = useState(null);
   const [error, setError] = useState("");
 
-  // 보일 때마다 갱신
   useFocusEffect(useCallback(function () {
     if (!id) return;
     async function load() {
@@ -49,7 +48,6 @@ export default function RegistryScreen() {
     ]);
   }
 
-  // 오른쪽 위 삭제 버튼
   let deleteButton = null;
   if (registry) {
     deleteButton = (

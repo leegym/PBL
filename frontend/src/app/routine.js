@@ -18,14 +18,12 @@ export default function RoutineScreen() {
   const [allList, setAllList] = useState([]);
   const [error, setError] = useState("");
 
-  // 입력값
   const [title, setTitle] = useState("");
   const [repeatType, setRepeatType] = useState("daily");
-  const [pickDays, setPickDays] = useState([]); // 요일 선택
-  const [monthDays, setMonthDays] = useState(""); // 매달 날짜
-  const [remindTime, setRemindTime] = useState(""); // "09:00"
+  const [pickDays, setPickDays] = useState([]);
+  const [monthDays, setMonthDays] = useState("");
+  const [remindTime, setRemindTime] = useState("");
 
-  // 목록 로드
   async function load() {
     if (!isLoggedIn) {
       setTodayList([]);
@@ -83,7 +81,6 @@ export default function RoutineScreen() {
         Alert.alert("요일을 하나 이상 골라주세요");
         return;
       }
-      // 요일순 정렬
       const sorted = days.filter(function (d) { return pickDays.includes(d); });
       repeatDays = sorted.join(",");
     }
@@ -112,7 +109,7 @@ export default function RoutineScreen() {
       setMonthDays("");
       setRemindTime("");
       await load();
-      await syncAlarms({ interactive: true }); // 루틴 알림 폰 예약
+      await syncAlarms({ interactive: true });
     } catch (e) {
       Alert.alert("추가 실패", e.message);
     }
@@ -130,7 +127,7 @@ export default function RoutineScreen() {
           try {
             await api("/api/todos/" + item.id, "DELETE");
             await load();
-            await syncAlarms(); // 루틴 알림 예약 취소
+            await syncAlarms();
           } catch (e) {
             Alert.alert("삭제 실패", e.message);
           }
@@ -139,7 +136,6 @@ export default function RoutineScreen() {
     ]);
   }
 
-  // 반복 설명
   function repeatText(item) {
     let text = repeatNames[item.repeat_type];
     if (item.repeat_days) {

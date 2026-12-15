@@ -13,10 +13,8 @@ import { useAuth } from "../context/AuthContext";
 
 const days = ["월", "화", "수", "목", "금", "토", "일"];
 
-// 내 집 일정 아이콘 (월세 납입 / 퇴실 / 전입신고)
 const HOME_ICONS = { rent: "cash-outline", move_out: "log-out-outline", move_in_report: "home-outline" };
 
-// 메뉴 4칸
 const menus = [
   { icon: "recycle", mci: true, name: "분리수거", go: "/recycle" },
   { icon: "notifications-outline", name: "생활알림", go: "/schedules" },
@@ -24,11 +22,8 @@ const menus = [
   { icon: "home-outline", name: "내집정보", go: "/mypage" },
 ];
 
-// 수거 동네
-// 임시 고정
 const DONG = "가좌동";
 
-// 그날 루틴
 function routinesOn(todos, d) {
   const key = ymd(d);
   const dayName = days[(d.getDay() + 6) % 7];
@@ -38,7 +33,7 @@ function routinesOn(todos, d) {
     const start = String(t.created_at).slice(0, 10);
     const picks = String(t.repeat_days || "").split(",");
     if (!t.is_active || key < start) {
-      continue; // 제외
+      continue;
     }
     if (t.repeat_type === "daily") {
       list.push(t);
@@ -53,13 +48,11 @@ function routinesOn(todos, d) {
   return list;
 }
 
-// 글자→날짜
 function toDate(key) {
   const parts = key.split("-");
   return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
 }
 
-// 달력 칸
 function calendarDays(base, mode) {
   const list = [];
   if (mode === "week") {
@@ -72,7 +65,7 @@ function calendarDays(base, mode) {
 
   const year = base.getFullYear();
   const month = base.getMonth();
-  const blank = (new Date(year, month, 1).getDay() + 6) % 7; // 월 시작
+  const blank = (new Date(year, month, 1).getDay() + 6) % 7;
   for (let i = 0; i < blank; i++) {
     list.push(null);
   }
@@ -89,19 +82,18 @@ function calendarDays(base, mode) {
 export default function Life() {
   const { user, isLoggedIn, requireAuth } = useAuth();
 
-  const [todos, setTodos] = useState([]); // 루틴 전체
+  const [todos, setTodos] = useState([]);
   const [todayList, setTodayList] = useState([]);
   const [schedules, setSchedules] = useState([]);
-  const [home, setHome] = useState(null); // 내 집 정보 (월세 납입일·퇴실·전입신고를 캘린더에 표시)
+  const [home, setHome] = useState(null);
   const [recycle, setRecycle] = useState([]);
   const dong = user && user.campus === "chilam" ? "칠암동" : "가좌동";
   const [error, setError] = useState("");
   
 
-  // 달력 상태
   const [base, setBase] = useState(new Date());
   const [mode, setMode] = useState("month");
-  const [selected, setSelected] = useState(ymd(new Date())); // 고른 날
+  const [selected, setSelected] = useState(ymd(new Date()));
 
   async function load() {
     try {
@@ -127,12 +119,10 @@ export default function Life() {
     }
   }
 
-  // 보일 때 갱신
   useFocusEffect(useCallback(function () {
     load();
   }, []));
 
-  // 앞뒤 이동
   function move(step) {
     if (mode === "week") {
       setBase(new Date(base.getFullYear(), base.getMonth(), base.getDate() + step * 7));
@@ -141,7 +131,6 @@ export default function Life() {
     }
   }
 
-  // 주·월 전환
   function changeMode(next) {
     const now = new Date();
     if (next === "week" && base.getFullYear() === now.getFullYear() && base.getMonth() === now.getMonth()) {
@@ -150,50 +139,43 @@ export default function Life() {
     setMode(next);
   }
 
-  // 루틴 완료 토글 (서버가 오늘만 지원)
+  // 루틴 완료 토글
   async function checkRoutine(id) {
     if (!requireAuth("루틴 관리")) return;
-    // 누르자마자 화면에 반영
     setTodayList(function (list) {
       return list.map(function (item) { return item.id === id ? { ...item, done: !item.done } : item; });
     });
     try {
       const res = await api("/api/todos/" + id + "/check", "POST");
-      // 서버 결과로 맞춤
       setTodayList(function (list) {
         return list.map(function (item) { return item.id === id ? { ...item, done: res.done } : item; });
       });
     } catch (e) {
       Alert.alert("체크 실패", e.message);
       try {
-        setTodayList(await api("/api/todos/today")); // 원래대로
+        setTodayList(await api("/api/todos/today"));
       } catch (e2) {}
     }
   }
 
-  // 요약 값
   const todayKey = ymd(new Date());
 
-  // 그날 루틴
   function routinesFor(key, d) {
     if (key === todayKey) {
-      return todayList; // 완료 포함
+      return todayList;
     }
     return routinesOn(todos, d);
   }
 
-  // 그날 일정
   function schedulesOn(key) {
     return schedules.filter(function (item) { return String(item.schedule_date).slice(0, 10) === key; });
   }
 
-  // 그날 내 집 일정 (월세 납입, 퇴실 한 달 전·10일 전·퇴실일, 입실 날 전입신고)
   const homeList = homeEvents(home);
   function homeOn(d) {
     return homeEventsOn(home, d, homeList);
   }
 
-  // 고른 날 값
   const selDate = toDate(selected);
   const pickRoutines = routinesFor(selected, selDate);
   const pickSchedules = schedulesOn(selected);
@@ -324,13 +306,13 @@ export default function Life() {
               const key = ymd(d);
               const isToday = key === todayKey;
               const isPick = key === selected;
-              const other = d.getMonth() !== base.getMonth(); // 다른 달
+              const other = d.getMonth() !== base.getMonth();
               const count = Math.min(routinesFor(key, d).length + schedulesOn(key).length, 2);
               const dots = [];
               for (let n = 0; n < count; n++) {
                 dots.push(<View key={n} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: color.main, marginHorizontal: 1 }} />);
               }
-              if (homeOn(d).length > 0) { // 내 집 일정은 주황 점
+              if (homeOn(d).length > 0) {
                 dots.push(<View key="home" style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: color.orange, marginHorizontal: 1 }} />);
               }
               let numColor = color.text;
@@ -370,7 +352,7 @@ export default function Life() {
           })}
 
           {pickRoutines.map(function (item) {
-            const isTodayPick = selected === todayKey; // 오늘만 체크 가능
+            const isTodayPick = selected === todayKey;
             const done = item.done === true;
             const row = (
               <>

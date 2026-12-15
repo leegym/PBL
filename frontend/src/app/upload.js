@@ -14,12 +14,11 @@ import { useAuth } from "../context/AuthContext";
 export default function Upload() {
   const { user, requireAuth } = useAuth();
   const params = useLocalSearchParams();
-  // /upload?type=registry 면 등기부, 아니면 계약서
   const isRegistry = params.type === "registry";
   const kind = isRegistry ? "registries" : "contracts";
   const label = isRegistry ? "등기부" : "계약서";
   const base = "/api/" + kind;
-  const [contract, setContract] = useState(null); // 임시 업로드된 계약서
+  const [contract, setContract] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -42,7 +41,7 @@ export default function Upload() {
     };
   }, []);
 
-  // 선택한 파일 1개(PDF 또는 사진 1장)를 서버에 임시 업로드
+  // 임시 파일 업로드
   async function uploadAsset(item, displayName) {
     if (!item?.uri) return;
 
@@ -57,7 +56,6 @@ export default function Upload() {
 
     setUploading(true);
     try {
-      // Expo의 fetch는 { uri } 파일을 못 보내서 React Native 기본 XMLHttpRequest로 업로드
       const saved = await new Promise((resolve, reject) => {
           const xhr = new XMLHttpRequest();
           xhrRef.current = xhr;
@@ -119,7 +117,7 @@ export default function Upload() {
     }
   }
 
-  // 파일 앱에서 고르기 (등기부는 PDF만, 계약서는 PDF·이미지 1개)
+  // 파일 선택
   async function pickFile() {
     if (!requireAuth(label + " 업로드")) return;
     if (uploading || saving) return;
@@ -200,7 +198,6 @@ export default function Upload() {
       <Header back title={label + " 올리기"} />
 
       <ScrollView contentContainerStyle={s.content}>
-        {/* 파일 고르기 (등기부는 PDF만, 계약서는 사진첩·카메라도 가능) */}
         <TouchableOpacity style={[s.box, { alignItems: "center", paddingVertical: 20, borderStyle: "dashed", borderColor: "#ccc" }]} onPress={pickFile}>
           <Ionicons name="document-attach-outline" size={28} color={color.main} />
           <Text style={{ fontSize: 14, color: color.text, marginTop: 6 }}>

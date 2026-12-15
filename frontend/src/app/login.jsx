@@ -82,16 +82,6 @@ export default function LoginScreen() {
         <TouchableOpacity style={styles.signupBtn} onPress={() => router.push('/signup')}>
           <Text style={styles.signupBtnText}>회원가입</Text>
         </TouchableOpacity>
-{/* 
-        <View style={styles.dividerRow}>
-          <View style={styles.divider} />
-          <Text style={styles.dividerText}>또는</Text>
-          <View style={styles.divider} />
-        </View>
-
-        <TouchableOpacity style={styles.guestBtn} onPress={handleGuest}>
-          <Text style={styles.guestBtnText}>게스트로 사용하기</Text>
-        </TouchableOpacity> */}
       </View>
     </View>
   );

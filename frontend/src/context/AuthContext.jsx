@@ -27,12 +27,10 @@ export function AuthProvider({ children }) {
           setUser(actualUser);
           setIsGuest(false);
           setCommonUserId(actualUser?.id);
-          // 스크랩·좋아요 목록을 DB 기준으로 맞춤 (서버가 꺼져 있어도 저장된 정보로 계속 사용)
           if (actualUser?.id) {
             fetchMe(actualUser.id)
               .then((fresh) => setUser((prev) => (prev && prev.id === fresh.id ? { ...prev, ...fresh } : prev)))
               .catch((e) => {
-                // 다른 기기에서 탈퇴한 계정이면 로그아웃
                 if (e.status === 404) logout();
                 else console.log('회원 정보 새로고침 실패:', e.message);
               });
@@ -52,7 +50,6 @@ export function AuthProvider({ children }) {
     restoreSession();
   }, []);
 
-  // 회원 정보가 바뀔 때마다(스크랩·좋아요 등) API 모듈에 알리고 기기에도 저장
   useEffect(() => {
     setApiAuthUser(user);
     if (user && user.id) {
@@ -100,7 +97,6 @@ export function AuthProvider({ children }) {
 
   const isLoggedIn = Boolean(user);
 
-  // 로그인이 필요한 기능 막기: 로그인했으면 true, 아니면 안내창 띄우고 false
   const requireAuth = (featureName) => {
     if (user && user.id) return true;
 
@@ -110,7 +106,6 @@ export function AuthProvider({ children }) {
 
     Alert.alert('로그인 필요', msg, [
       { text: '취소', style: 'cancel' },
-      // 게스트 상태를 풀면 _layout이 로그인 화면으로 보냄
       { text: '로그인하기', onPress: () => { logout(); } },
     ]);
     return false;

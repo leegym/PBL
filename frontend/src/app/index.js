@@ -10,10 +10,8 @@ import { color, s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
 import { fetchListings } from "../api/boardApi";
 
-// 표시 개수
 const FAVORITE_COUNT = 2;
 
-// 메뉴 4칸
 const menus = [
   { icon: "document-text-outline", name: "계약서\n분석", go: "/analysis" },
   { icon: "search-outline", name: "등기부\n비교", go: "/registry" },
@@ -21,7 +19,6 @@ const menus = [
   { icon: "trending-up-outline", name: "월세\n비교", go: "/price" },
 ];
 
-// 메뉴 목록
 const menuGroups = [
   {
     title: "분석",
@@ -54,9 +51,8 @@ const menuGroups = [
   },
 ];
 
-// ☰ 메뉴판
 function MenuPanel(props) {
-  const insets = useSafeAreaInsets(); // 안전 영역
+  const insets = useSafeAreaInsets();
 
   function go(path) {
     props.onClose();
@@ -105,12 +101,11 @@ function MenuPanel(props) {
 export default function Home() {
   const { isLoggedIn, requireAuth } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [contracts, setContracts] = useState([]); // 내 계약서
+  const [contracts, setContracts] = useState([]);
   const [recentListings, setRecentListings] = useState([]);
   const [error, setError] = useState("");
 
   async function loadHomeData() {
-    // 1. 매물 미리보기 로드 (게스트도 열람 가능)
     try {
       const list = await fetchListings("all", "none", "");
       setRecentListings(Array.isArray(list) ? list.slice(0, 6) : []);
@@ -118,7 +113,6 @@ export default function Home() {
       setRecentListings([]);
     }
 
-    // 2. 내 계약서 목록 로드 (로그인 회원만 호출)
     if (!isLoggedIn) {
       setContracts([]);
       setError("");
@@ -133,7 +127,6 @@ export default function Home() {
     }
   }
 
-  // 보일때 갱신
   useFocusEffect(
     useCallback(function () {
       loadHomeData();

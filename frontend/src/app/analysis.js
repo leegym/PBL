@@ -27,7 +27,6 @@ export default function AnalysisList() {
     }
   }
 
-  // 보일 때 갱신
   useFocusEffect(useCallback(function () {
     load();
   }, [isLoggedIn]));
