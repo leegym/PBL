@@ -1,6 +1,4 @@
-// 날짜 고르기 칸 (생활 알림 날짜 등): 누르면 아래에서 달력이 올라오고, 날짜를 누르면 바로 들어감 (글자로 안 적음)
-// 아이폰·안드로이드·웹 모두 같은 달력 (직접 만든 달력이라 폰마다 다르게 안 보임)
-// value: "2026-11-25" 모양 글자, 비어 있으면 "" (안 고름)
+// 날짜 고르기 칸
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Modal, Pressable, TouchableOpacity, View } from "react-native";
@@ -16,25 +14,24 @@ function pad(n) {
   return String(n).padStart(2, "0");
 }
 
-// (2026, 10, 25) → "2026-11-25" (달은 0부터)
 function keyOf(year, month, day) {
   return year + "-" + pad(month + 1) + "-" + pad(day);
 }
 
-// "2026-11-25" → Date (모양이 다르면 null)
+
 function parse(text) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
   return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
 }
 
-// "2026-11-25" → "2026년 11월 25일 (수)"
+
 function label(text) {
   const d = parse(text);
   if (!d) return "";
   return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 (" + WEEK[d.getDay()] + ")";
 }
 
-// 달력 칸: 그 달 1일 앞은 빈칸, 마지막 줄 뒤도 빈칸 → 7칸씩 줄
+// 달력 칸
 function weeksOf(year, month) {
   const cells = [];
   const first = new Date(year, month, 1).getDay();
@@ -47,12 +44,12 @@ function weeksOf(year, month) {
   return weeks;
 }
 
-// 날짜 칸 (style: 원래 쓰던 입력칸 스타일 그대로)
+// 날짜 칸
 export default function DateField(props) {
   const { value, onChange, placeholder, title = "날짜 고르기", style } = props;
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState(function () { // 달력에 보이는 달 (그 달 1일)
+  const [shown, setShown] = useState(function () {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
