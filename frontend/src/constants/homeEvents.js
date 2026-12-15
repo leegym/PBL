@@ -1,12 +1,9 @@
-// 내 집 정보로 정해지는 생활 일정: 월세 납입일, 퇴실 한 달 전·10일 전·퇴실일, 입실 날 전입신고 (퇴실일 말고는 폰 알림도)
-// 생활관리 캘린더(life.js)와 폰 알림(notify.js)에서 같이 씀
-// DB에 따로 저장하지 않고 내 집 정보(/api/residences/current)에서 바로 계산 → 내 집 정보를 고치면 일정도 따라 바뀜
+// 내 집 정보로 정해지는 생활 일정
 import { ymd } from "./api";
 
-export const HOME_ALARM_HOUR = 9; // 폰 알림 시각 (그날 오전 9시)
-const RENT_ALARM_MONTHS = 12; // 월세 알림을 미리 예약하는 달 수 (아이폰은 앱당 예약 알림 64개까지라 너무 많이 잡지 않음, 앱을 켤 때마다 다시 예약)
+export const HOME_ALARM_HOUR = 9; 
+const RENT_ALARM_MONTHS = 12; 
 
-// "2026-03-01" → Date (없거나 모양이 다르면 null)
 function toDay(text) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(text || ""));
   if (!match) return null;
@@ -17,7 +14,7 @@ function addDays(d, n) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
-// 그 달의 day일 (그 달에 그날이 없으면 마지막 날, 예: 31일 → 4월 30일)
+// 그 달의 day일
 function dayInMonth(year, month, day) {
   const last = new Date(year, month + 1, 0).getDate();
   return new Date(year, month, Math.min(day, last));
@@ -66,8 +63,7 @@ export function homeEvents(home) {
   return list;
 }
 
-// 월세 납입일 (매달, 계약 기간 안): 내 집 정보의 월세 내는 날(DB rent_pay_day, 비어 있으면 서버가 계약서의 월세_지불일로 채워 줌)
-// 월세 내는 날을 모르거나 월세가 0원(전세)이면 없음
+// 월세 납입일 
 export function rentDayOf(home) {
   if (!home || !(Number(home.monthly_rent) > 0)) return null;
   const day = Number(home.rent_pay_day);
@@ -75,7 +71,7 @@ export function rentDayOf(home) {
   return { day: day, start: toDay(home.lease_start), end: toDay(home.lease_end) };
 }
 
-// 그날(Date)의 내 집 일정 목록 (캘린더용, 월세 납입 포함)
+//내 집 일정 목록 
 export function homeEventsOn(home, d, events) {
   const key = ymd(d);
   const list = (events || homeEvents(home)).filter(function (e) { return e.date === key; });
@@ -89,8 +85,7 @@ export function homeEventsOn(home, d, events) {
   return list;
 }
 
-// 폰 알림으로 예약할 일정 (지금보다 뒤인 것만) → [{ id, date: Date, title, body }]
-// 퇴실 한 달 전·10일 전, 입실 날 전입신고 + 앞으로 12달 치 월세 납입일 (계약 기간 안)
+// 폰 알림으로 예약할 일정
 export function homeAlarms(home) {
   const now = new Date();
   const list = homeEvents(home)
