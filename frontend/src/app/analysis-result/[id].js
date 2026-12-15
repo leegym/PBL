@@ -10,14 +10,14 @@ import { api } from "../../constants/api";
 import { isAnalyzed, isAnalyzing, LEVELS } from "../../constants/analysis";
 import { color, s } from "../../constants/styles";
 
-// 법령 이름 (RAG 근거는 law_label, 규칙표 근거는 law_name + law_type: "주택임대차보호법 시행령")
+// 법령 이름
 function lawName(e) {
   if (e.law_label) return e.law_label;
   if (!e.law_name) return "";
   return e.law_type && e.law_type !== "법률" ? e.law_name + " " + e.law_type : e.law_name;
 }
 
-// 근거 글자로 (법령 목록 [{law_label 또는 law_name, article_no, point}] 또는 글자)
+// 근거 글자로
 function evidenceText(evidence) {
   if (!evidence) return "";
   const list = Array.isArray(evidence) ? evidence : [evidence];
