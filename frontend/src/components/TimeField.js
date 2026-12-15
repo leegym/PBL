@@ -1,8 +1,4 @@
-// 시각 고르기 칸 (알림 시각 등): 누르면 시·분 휠이 뜸 (자판 대신 위아래로 굴려서 고름)
-// 아이폰: 아래에서 올라오는 창 + 아이폰 기본 시간 휠(DateTimePicker)
-// 안드로이드(삼성 등): 폰 기본 시간 선택창(휠 모양)을 바로 띄움 — 직접 만든 휠은 삼성에서 분이 안 골라져서 안 씀
-// 웹: 아래에서 올라오는 창 + 직접 만든 휠
-// value: "09:30" 모양 글자, 비어 있으면 "" (안 고름)
+// 시각 고르기 
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { useRef, useState } from "react";
@@ -11,17 +7,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "./ui";
 import { color } from "../constants/styles";
 
-const ITEM = 38; // 한 칸 높이
-const VISIBLE = 7; // 보이는 칸 수 (가운데 칸이 고른 값)
+const ITEM = 38; 
+const VISIBLE = 7; 
 const HALF = Math.floor(VISIBLE / 2);
-const SETTLE_MS = 120; // 굴리기가 멈춘 뒤 이만큼 지나면 가장 가까운 칸으로 맞춤
-const BAND = "#ececef"; // 가운데 고른 줄 색 (아이폰 밝은 화면과 비슷하게)
+const SETTLE_MS = 120; 
+const BAND = "#ececef"; 
 
 function pad(n) {
   return String(n).padStart(2, "0");
 }
 
-// "09:30" → [9, 30] (모양이 다르면 기본 시각)
+
 function parseTime(text, fallback) {
   const match = /^(\d{1,2}):(\d{2})/.exec(text || "") || /^(\d{1,2}):(\d{2})/.exec(fallback);
   const hour = Math.min(23, Number(match[1]));
@@ -29,27 +25,27 @@ function parseTime(text, fallback) {
   return [hour, minute];
 }
 
-// 휠 한 줄: 0 ~ count-1 숫자를 굴려서 가운데 칸 값을 고름 (label은 가운데 줄 안, 숫자 바로 옆)
+// 휠 한 줄
 function Wheel(props) {
   const { count, value, onChange, label } = props;
   const scrollRef = useRef(null);
   const settleTimer = useRef(null);
   const placed = useRef(false);
-  const current = useRef(value); // 지금 가운데 칸 값
+  const current = useRef(value); 
   const [scrollY] = useState(function () { return new Animated.Value(value * ITEM); });
 
   function indexAt(y) {
     return Math.max(0, Math.min(count - 1, Math.round(y / ITEM)));
   }
 
-  // 가운데 칸 값이 바뀌면 바로 알림 (굴리는 도중에 확인을 눌러도 보이는 값으로 저장되게)
+  // 가운데 칸 값이 바뀌면 바로 알림
   function choose(index) {
     if (index === current.current) return;
     current.current = index;
     onChange(index);
   }
 
-  // 멈추면 가장 가까운 칸에 딱 맞춤 (웹은 칸 맞춤 기능이 없어서 직접 맞춤)
+  // 멈추면 가장 가까운 칸에 딱 맞춤
   function settle(y) {
     const index = indexAt(y);
     if (Math.abs(y - index * ITEM) > 0.5 && scrollRef.current) {
@@ -57,7 +53,7 @@ function Wheel(props) {
     }
   }
 
-  // 굴리는 동안: 글자 모양 갱신, 가운데 칸 값 고름, 멈추면 칸 맞춤
+ 
   function onScroll(e) {
     const y = e.nativeEvent.contentOffset.y;
     scrollY.setValue(y);
@@ -66,7 +62,7 @@ function Wheel(props) {
     settleTimer.current = setTimeout(function () { settle(y); }, SETTLE_MS);
   }
 
-  // 처음 그려질 때 고른 값 위치로 (목록 크기가 정해진 뒤에 옮겨야 안드로이드에서도 제자리로 감)
+  // 처음 그려질 때 고른 값 위치로 
   function onContentSizeChange() {
     if (placed.current || !scrollRef.current) return;
     scrollRef.current.scrollTo({ y: value * ITEM, animated: false });
@@ -79,7 +75,7 @@ function Wheel(props) {
     choose(index);
   }
 
-  // 가운데에서 멀수록 흐리고 위아래로 납작하게 (둥근 원통처럼)
+  
   const items = [];
   for (let i = 0; i < count; i++) {
     const center = i * ITEM;
@@ -115,7 +111,6 @@ function Wheel(props) {
   );
 }
 
-// 동그란 버튼 (아이폰 타이머의 취소·시작 버튼 모양)
 function RoundButton(props) {
   return (
     <TouchableOpacity onPress={props.onPress} activeOpacity={0.7}
@@ -125,7 +120,7 @@ function RoundButton(props) {
   );
 }
 
-// 시각 칸 (style: 원래 쓰던 입력칸 스타일 그대로)
+// 시각 칸
 export default function TimeField(props) {
   const { value, onChange, placeholder, title = "알림 시각", defaultTime = "09:00", style } = props;
   const insets = useSafeAreaInsets();
