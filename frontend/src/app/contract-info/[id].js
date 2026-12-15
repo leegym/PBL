@@ -1,4 +1,4 @@
-// 계약서 읽은 결과 (분석하기 → OCR·파싱으로 읽은 항목) + 내 집 정보에 넣을지 고르기
+// 계약서 읽은 결과 + 내 집 정보에 넣을지 고르기
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useState } from "react";
@@ -13,7 +13,7 @@ import { day, isHidden, text, won } from "../../constants/format";
 import { syncAlarms } from "../../constants/notify";
 import { color, s } from "../../constants/styles";
 
-const SKIP_KEY = "@home_skip_"; // + 계약서 번호: 내 집 정보에 '안 넣기'를 고른 계약서
+const SKIP_KEY = "@home_skip_"; 
 
 // 한 줄 (이름 왼쪽, 값 오른쪽)
 function Row(props) {
@@ -34,11 +34,10 @@ function Section(props) {
   );
 }
 
-// 내 집 정보 칸: 이미 넣었으면 보러·고치러 가기, 아직이면 넣을지 고르는 버튼 (자동으로는 안 넣음)
+// 내 집 정보 칸
 function HomeBanner(props) {
   const { data, skipped, busy, onFill, onSkip } = props;
   if (data.residence) {
-    // 못 읽은 값이 있으면 기본값(주소 빈칸·월세 0원·계약 기간 2년)으로 넣었으니 고치라고 안내
     const fix = data.home_problem && data.residence.is_current;
     return (
       <TouchableOpacity style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]}
@@ -54,7 +53,7 @@ function HomeBanner(props) {
       </TouchableOpacity>
     );
   }
-  // '안 넣기'를 골랐으면 작게 (마음이 바뀌면 다시 넣을 수 있게)
+  // '안 넣기'를 골랐을떄
   if (skipped) {
     return (
       <View style={[s.box, s.row, { padding: 14, backgroundColor: color.soft }]}>
@@ -100,7 +99,7 @@ export default function ContractInfo() {
 
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [skipped, setSkipped] = useState(false); // 내 집 정보에 '안 넣기'를 골랐는지 (폰에 기억)
+  const [skipped, setSkipped] = useState(false);
   const [filling, setFilling] = useState(false);
 
   useEffect(function () {
@@ -133,7 +132,7 @@ export default function ContractInfo() {
     return function () { clearInterval(timer); };
   }, [analyzing, load]);
 
-  // 분석 (다시) 요청
+  // 분석요청
   async function requestAnalysis() {
     try {
       await api("/api/contracts/" + id + "/analyze", "POST");
@@ -143,7 +142,7 @@ export default function ContractInfo() {
     }
   }
 
-  // 내 집 정보에 넣기 → 폰 알림(월세 납입일·퇴실·전입신고)도 새 내 집 정보로 다시 예약
+  // 내 집 정보에 넣기 
   async function fillHome() {
     if (filling) return;
     setFilling(true);
