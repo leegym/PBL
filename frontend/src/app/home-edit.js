@@ -1,4 +1,4 @@
-// 내 집 정보 수정 (계약서 분석으로 채워진 값을 고치거나, 직접 입력) — 이미 있는 집은 주소를 못 고침
+// 내 집 정보 수정 — 이미 있는 집은 주소를 못 고침
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, View } from "react-native";
@@ -14,7 +14,7 @@ const CAMPUS = [["gajwa", "가좌캠퍼스"], ["chilam", "칠암캠퍼스"]];
 const ROOM_TYPE = [["one_room", "원룸"], ["two_room", "투룸"], ["officetel", "오피스텔"], ["etc", "기타"]];
 const REPORTED = [[true, "했어요"], [false, "아직 안 했어요"]];
 
-// 서버 값 → 입력칸 글자
+// 서버 값
 function toForm(home) {
   const form = {};
   ["address", "dong", "campus", "room_type", "area_m2", "deposit", "monthly_rent", "maintenance_fee",
@@ -31,7 +31,7 @@ function Label(props) {
   return <Text style={{ fontSize: 13, color: color.gray, marginBottom: 6, marginTop: 4 }}>{props.children}</Text>;
 }
 
-// 여러 개 중 하나 고르기 (다시 누르면 선택 해제)
+// 여러 개 중 하나 고르기
 function Choice(props) {
   return (
     <View style={[s.wrap, { marginBottom: 6 }]}>
@@ -74,7 +74,7 @@ export default function HomeEdit() {
     };
   }
 
-  // 금액 칸: 숫자만 남기고, 아래에 "300만 원"처럼 보여 줌
+  // 금액 칸
   function moneyInput(key, placeholder) {
     return (
       <View>
@@ -115,7 +115,7 @@ export default function HomeEdit() {
           <Text style={[s.sectionTitle, { fontSize: 15, marginBottom: 10 }]}>집 정보</Text>
           <Label>주소 *{addressLocked ? " (수정불가)" : ""}</Label>
           {addressLocked ? (
-            // 주소 잠금 (회색 글자 + 자물쇠)
+            // 주소 잠금
             <View style={[s.input, s.row, { backgroundColor: "#eceef1" }]}>
               <Text style={{ flex: 1, fontSize: 15, color: color.gray }}>{form.address}</Text>
               <Ionicons name="lock-closed" size={16} color="#aaa" style={{ marginLeft: 8 }} />
