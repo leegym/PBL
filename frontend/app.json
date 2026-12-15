@@ -18,7 +18,14 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.kimgvexgm.board"
+      "package": "com.kimgvexgm.board",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_EXACT_ALARM",
+        "android.permission.VIBRATE"
+      ]
     },
     "web": {
       "output": "server",
@@ -42,6 +49,7 @@
         }
       ],
       "expo-font",
+      "expo-notifications",
       "@react-native-community/datetimepicker"
     ],
     "experiments": {

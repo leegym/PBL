@@ -5,8 +5,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import DateField from "../components/DateField";
 import TimeField from "../components/TimeField";
 import { BottomBar, Header, Text, TextInput } from "../components/ui";
-import { api, dday, shortTime } from "../constants/api";
-import { syncAlarms, typeNames } from "../constants/notify";
+import { api, dday } from "../constants/api";
+import { remindTimeLabel, syncAlarms, typeNames } from "../constants/notify";
 import { color, ls as s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
 // 종류 추정
@@ -51,6 +51,9 @@ export default function ScheduleScreen() {
 
   useEffect(function () {
     load();
+    if (isLoggedIn) {
+      syncAlarms();
+    }
   }, [isLoggedIn]);
 
   async function add() {
@@ -65,10 +68,21 @@ export default function ScheduleScreen() {
       return;
     }
 
-    // 날짜+시각
+    // 날짜+시각 (기기 로컬 타임존 오프셋을 명시해 DB가 UTC여도 시각이 밀리지 않게 전송)
     let remindAt = null;
     if (time.trim() !== "") {
-      remindAt = date.trim() + " " + time.trim();
+      const [y, mo, da] = date.trim().split("-").map(Number);
+      const [hh, mm] = time.trim().split(":").map(Number);
+      const localDt = new Date(y, mo - 1, da, hh, mm, 0, 0);
+      const offMin = -localDt.getTimezoneOffset();
+      const sign = offMin >= 0 ? "+" : "-";
+      const absOff = Math.abs(offMin);
+      const offStr =
+        sign +
+        String(Math.floor(absOff / 60)).padStart(2, "0") +
+        ":" +
+        String(absOff % 60).padStart(2, "0");
+      remindAt = date.trim() + "T" + time.trim() + ":00" + offStr;
     }
 
     let memoText = null;
@@ -88,8 +102,8 @@ export default function ScheduleScreen() {
       setMemo("");
       setDate("");
       setTime("");
-      load();
-      syncAlarms(); // 폰 예약
+      await load();
+      await syncAlarms({ interactive: true }); // 폰 예약
     } catch (e) {
       Alert.alert("추가 실패", e.message);
     }
@@ -126,7 +140,7 @@ export default function ScheduleScreen() {
       {list.map(function (item) {
         let info = String(item.schedule_date).slice(0, 10);
         if (item.remind_at) {
-          info = info + " · 알림 " + shortTime(String(item.remind_at).slice(11));
+          info = info + " · 알림 " + remindTimeLabel(item.remind_at);
         }
         return (
           <View key={item.id} style={[s.card, s.row]}>

@@ -44,6 +44,9 @@ export default function RoutineScreen() {
 
   useEffect(function () {
     load();
+    if (isLoggedIn) {
+      syncAlarms();
+    }
   }, [isLoggedIn]);
 
   // 완료 토글
@@ -108,8 +111,8 @@ export default function RoutineScreen() {
       setPickDays([]);
       setMonthDays("");
       setRemindTime("");
-      load();
-      syncAlarms(); // 루틴 알림 폰 예약
+      await load();
+      await syncAlarms({ interactive: true }); // 루틴 알림 폰 예약
     } catch (e) {
       Alert.alert("추가 실패", e.message);
     }
@@ -126,8 +129,8 @@ export default function RoutineScreen() {
         onPress: async function () {
           try {
             await api("/api/todos/" + item.id, "DELETE");
-            load();
-            syncAlarms(); // 루틴 알림 예약 취소
+            await load();
+            await syncAlarms(); // 루틴 알림 예약 취소
           } catch (e) {
             Alert.alert("삭제 실패", e.message);
           }

@@ -269,9 +269,14 @@ def get_schedules():
 @app.route("/api/schedules", methods=["POST"])
 def add_schedule():
     data = request.get_json()
+    remind_at = data.get("remind_at")
+    if isinstance(remind_at, str):
+        remind_at = remind_at.strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T\s]\d{1,2}:\d{2}(:\d{2})?", remind_at):
+            remind_at = remind_at + "+09:00"
     cur.execute(
         "INSERT INTO schedules (user_id, type, title, memo, schedule_date, remind_at) VALUES (%s, %s, %s, %s, %s, %s) RETURNING *",
-        (get_user_id(), data.get("type", "etc"), data.get("title"), data.get("memo"), data.get("schedule_date"), data.get("remind_at")),
+        (get_user_id(), data.get("type", "etc"), data.get("title"), data.get("memo"), data.get("schedule_date"), remind_at),
     )
     return send(cur.fetchone(), 201)
 

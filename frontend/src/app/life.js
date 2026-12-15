@@ -7,6 +7,7 @@ import { router, useFocusEffect } from "expo-router";
 import { BottomBar, Header, Text } from "../components/ui";
 import { api, dday, shortTime, ymd } from "../constants/api";
 import { HOME_ALARM_HOUR, homeEvents, homeEventsOn } from "../constants/homeEvents";
+import { remindTimeLabel } from "../constants/notify";
 import { color, s } from "../constants/styles";
 import { useAuth } from "../context/AuthContext";
 
@@ -397,7 +398,7 @@ export default function Life() {
               <View key={"s" + item.id} style={[s.row, { paddingVertical: 7 }]}>
                 <Ionicons name="notifications-outline" size={18} color={color.main} />
                 <Text style={{ flex: 1, fontSize: 14, color: color.text, marginLeft: 8 }}>{item.title}</Text>
-                {item.remind_at ? <Text style={{ fontSize: 12, color: color.gray }}>{shortTime(String(item.remind_at).slice(11))}</Text> : null}
+                {item.remind_at ? <Text style={{ fontSize: 12, color: color.gray }}>{remindTimeLabel(item.remind_at)}</Text> : null}
               </View>
             );
           })}

@@ -8,7 +8,6 @@ if ROOT_DIR not in sys.path:
 
 import ocr.OCRcomparison_최종 as ocr_comp
 
-
 def clean_hash_text(text):
     """문장 속 HASH_xxxx 토큰을 사용자 화면용 표현으로 정리"""
     if not text:
